@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -51,6 +51,73 @@ namespace MizuEngine
             var (j, err) = await Supa.Call("admin_plus_overview", new JsonObject());
             if (err != null) Settings.Log(new Exception("admin_plus_overview: " + err));
             return err == null ? j : null;
+        }
+
+        // ---------- 0.12: пробный период и приглашения ----------
+
+        public sealed class TrialInfo
+        {
+            public bool Available, Active;
+            public DateTime EndsAt;          // UTC
+            public string Reason;
+        }
+
+        /// <summary>Можно ли взять 3 дня Plus бесплатно / идёт ли пробный период. null — нет сети или сервер ещё без v13.sql.</summary>
+        public static async Task<TrialInfo> TrialStatus()
+        {
+            if (!Supa.SignedIn) return null;
+            var (j, err) = await Supa.Call("trial_status", new JsonObject());
+            if (err != null || j is not JsonObject o) return null;
+            return new TrialInfo
+            {
+                Available = (bool?)o["available"] ?? false,
+                Active = (bool?)o["active"] ?? false,
+                EndsAt = DateTime.TryParse((string)o["ends_at"], null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var d) ? d : DateTime.MinValue,
+                Reason = (string)o["reason"]
+            };
+        }
+
+        /// <summary>Взять пробный период. null — получилось (поздравление придёт через Plus.Granted).</summary>
+        public static async Task<string> StartTrial()
+        {
+            var (_, err) = await Supa.Call("trial_start", new JsonObject());
+            if (err != null) return SocialApi.MapError(err);
+            await Plus.RefreshAsync();
+            return null;
+        }
+
+        public sealed class InviteInfo
+        {
+            public string Handle;
+            public bool CanClaim, Claimed, ClaimedRewarded;
+            public long MySeconds;
+            public int Invited, Rewarded;
+        }
+
+        public static async Task<InviteInfo> InviteStatus()
+        {
+            if (!Supa.SignedIn) return null;
+            var (j, err) = await Supa.Call("invite_status", new JsonObject());
+            if (err != null || j is not JsonObject o) return null;
+            return new InviteInfo
+            {
+                Handle = (string)o["handle"],
+                CanClaim = (bool?)o["can_claim"] ?? false,
+                Claimed = (bool?)o["claimed"] ?? false,
+                ClaimedRewarded = (bool?)o["claimed_rewarded"] ?? false,
+                MySeconds = (long?)o["my_seconds"] ?? 0,
+                Invited = (int?)o["invited"] ?? 0,
+                Rewarded = (int?)o["rewarded"] ?? 0
+            };
+        }
+
+        /// <summary>Указать, кто пригласил (ник или код MP-…). null — получилось.</summary>
+        public static async Task<string> ClaimInvite(string code)
+        {
+            var (_, err) = await Supa.Call("invite_claim", new JsonObject { ["p_code"] = code });
+            if (err != null) return SocialApi.MapError(err);
+            await Plus.RefreshAsync();
+            return null;
         }
 
         // ---------- сборки от MizuEngine ----------

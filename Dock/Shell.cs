@@ -38,6 +38,7 @@ namespace MizuEngine
             var thread = new Thread(() =>
             {
                 D = Dispatcher.CurrentDispatcher;
+                PerfLog.NameThread("оболочка (док, Island)");
                 D.UnhandledException += (o, e) => { Settings.Log(e.Exception); e.Handled = true; };   // ошибка не роняет программу, а пишется в error.log
                 try
                 {
@@ -228,48 +229,81 @@ namespace MizuEngine
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Native.POINT pt);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
 
-        static IntPtr _mouseHook;
         static LowLevelMouseProc _mouseProc;   // держим ссылку, иначе сборщик мусора удалит делегат
         static Native.POINT _downPt;
 
+        // Хук мыши живёт в СВОЁМ маленьком потоке, который больше ничего не делает. Windows вызывает хук на каждое
+        // движение мыши во всей системе и ждёт ответа: раньше хук стоял в потоке оболочки, и если тот был занят
+        // (запуск, значки дока, анимация), мышь во всей Windows подтормаживала. Теперь поток хука всегда свободен.
+        static Thread _mouseThread;
+        static uint _mouseTid;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y, priv; }
+        [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+        [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
         static void StartMouse()
         {
-            if (_mouseHook != IntPtr.Zero) return;
+            if (_mouseThread != null) return;
             _mouseProc ??= OnMouse;
-            _mouseHook = SetWindowsHookEx(14, _mouseProc, GetModuleHandle(null), 0);   // WH_MOUSE_LL
+            bool ok = false;
+            var ready = new ManualResetEventSlim();
+            var th = new Thread(() =>
+            {
+                _mouseTid = GetCurrentThreadId();
+                PerfLog.NameThread("хук мыши");
+                IntPtr hook = SetWindowsHookEx(14, _mouseProc, GetModuleHandle(null), 0);   // WH_MOUSE_LL
+                ok = hook != IntPtr.Zero;
+                ready.Set();
+                if (!ok) return;
+                // Хук вызывается, пока поток ждёт сообщений. WM_QUIT (StopMouse) — снимаем хук и выходим
+                while (GetMessage(out _, IntPtr.Zero, 0, 0) > 0) { }
+                UnhookWindowsHookEx(hook);
+            })
+            { IsBackground = true, Name = "MizuEngine mouse hook", Priority = ThreadPriority.AboveNormal };
+            _mouseThread = th;
+            th.Start();
+            ready.Wait(2000);
+            if (!ok) _mouseThread = null;
         }
 
         static void StopMouse()
         {
-            if (_mouseHook == IntPtr.Zero) return;
-            UnhookWindowsHookEx(_mouseHook);
-            _mouseHook = IntPtr.Zero;
+            if (_mouseThread == null) return;
+            PostThreadMessage(_mouseTid, 0x0012, IntPtr.Zero, IntPtr.Zero);   // WM_QUIT
+            _mouseThread = null;
         }
 
         /// <summary>
-        /// Следим только за левой кнопкой. Нажали — проверяем (в очереди потока, не задерживая мышь), не на «_» ли,
-        /// и если да — готовим копию окна. Отпустили там же — показываем копию поверх окна, раньше, чем окно свернётся.
+        /// Следим только за левой кнопкой (движения мыши сразу пропускаем дальше). Нажали — проверяем в потоке оболочки,
+        /// не на «_» ли, и если да — готовим копию окна. Отпустили там же — показываем копию поверх окна, раньше, чем окно свернётся.
         /// </summary>
         static IntPtr OnMouse(int code, IntPtr w, IntPtr l)
         {
+            PerfLog.MouseEvents++;
             if (code >= 0)
             {
-                try
+                int msg = (int)w.ToInt64();
+                if (msg == 0x0201 || msg == 0x0202)   // WM_LBUTTONDOWN / WM_LBUTTONUP
                 {
-                    int msg = w.ToInt32();
-                    if (msg == 0x0201)   // WM_LBUTTONDOWN
+                    try
                     {
                         var m = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(l);
-                        _downPt = m.pt;
-                        D?.BeginInvoke(DispatcherPriority.Send, new Action(() => PrepareAt(m.pt)));
+                        if (msg == 0x0201)
+                        {
+                            _downPt = m.pt;
+                            D?.BeginInvoke(DispatcherPriority.Send, new Action(() => PrepareAt(m.pt)));
+                        }
+                        else if (Math.Abs(m.pt.X - _downPt.X) <= 6 && Math.Abs(m.pt.Y - _downPt.Y) <= 6)
+                        {
+                            // Копия окна — объект потока оболочки: показываем её там (Go() сам покажет, если успеет раньше)
+                            D?.BeginInvoke(DispatcherPriority.Send, new Action(() => { if (Anim != null && Anim.Prepared != IntPtr.Zero) Anim.Reveal(); }));
+                        }
                     }
-                    else if (msg == 0x0202 && Anim != null && Anim.Prepared != IntPtr.Zero)   // WM_LBUTTONUP
-                    {
-                        var m = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(l);
-                        if (Math.Abs(m.pt.X - _downPt.X) <= 6 && Math.Abs(m.pt.Y - _downPt.Y) <= 6) Anim.Reveal();
-                    }
+                    catch (Exception e) { Settings.Log(e); }
                 }
-                catch (Exception e) { Settings.Log(e); }
             }
             return CallNextHookEx(IntPtr.Zero, code, w, l);
         }

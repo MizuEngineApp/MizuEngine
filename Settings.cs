@@ -51,6 +51,7 @@ namespace MizuEngine
         public bool IslandMedia { get; set; } = true;        // музыка из любого плеера
         public bool IslandNotify { get; set; } = true;       // сообщения MizuEngine
         public bool IslandHideIdle { get; set; }             // прятать, когда ничего не происходит
+        public string IslandIconsAlign { get; set; } = "center";   // 0.12: значки свёрнутых окон в капсуле: left / center / right
         public string IslandFly { get; set; } = "up";        // up — плееры, таймеры и MizuEngine сворачиваются в Island; down — в док
         public int IslandWidth { get; set; } = 126;          // капсула в покое (вкладка «Dynamic Island», с 0.11.4)
         public int IslandHeight { get; set; } = 32;
@@ -58,15 +59,33 @@ namespace MizuEngine
         public int IslandBounce { get; set; } = 35;          // сила подпрыгивания, % (0 — без прыжка)
         public int IslandSpring { get; set; } = 32;          // упругость пружины, % (больше — быстрее и жёстче)
         public string IslandLayer { get; set; } = "top";     // top — поверх окон, прячется в играх; always — всегда; desktop — на рабочем столе
+        // 0.12: что ещё показывает островок
+        public bool IslandHud { get; set; } = true;          // громкость и яркость
+        public bool IslandHideOsd { get; set; }              // прятать стандартную плашку громкости Windows (клавиши громкости обрабатывает MizuEngine)
+        public bool IslandDevices { get; set; } = true;      // «Наушники подключены» с зарядом
+        public bool IslandShots { get; set; } = true;        // скриншоты
+        public bool IslandShotsSave { get; set; } = true;    // снимки «Ножниц» из буфера сохранять в «Снимки экрана»
+        public bool TimerMenu { get; set; } = true;          // таймер: правый клик по островку
+        public bool TimerWheel { get; set; } = true;         // таймер: колёсико мыши над островком
+        public bool TimerHotkey { get; set; } = true;        // таймер: Ctrl+Alt+T
+        public bool TimerSound { get; set; } = true;         // звук, когда время вышло
+        public bool EcoMode { get; set; }                    // 0.12: эко-режим (30 к/с, пауза эффектов в играх и на батарее)
+        public bool NewYearMode { get; set; }                // 0.12: новогодний режим (снег, гирлянда и сугробы на доке и окнах)
+        public bool OnboardingDone { get; set; }             // 0.12: знакомство с программой уже показали
+        public bool TourDone { get; set; }                   // 0.12: новое обучение (приветствие, стиль, тур по разделам) пройдено или пропущено
+        public bool FirstStepsHidden { get; set; }           // 0.12: «Первые шаги» на главной закрыты крестиком
+        public string StyleChosen { get; set; } = "";        // 0.12: стиль, выбранный в обучении (mac, minimal, newyear, gamer, cozy, keep)
+        public bool BattWarnMigrated { get; set; }           // 0.12: первое предупреждение о заряде теперь на 10% (а не 15%)
 
         // Заряд наушников, мыши и клавиатуры (с 0.11.4)
         public bool BattDock { get; set; } = true;           // в доке MizuEngine, рядом с часами
+        public bool DockBadges { get; set; } = true;         // 0.12: красные цифры непрочитанного на значках дока
         public bool BattTray { get; set; }                   // значками в трее Windows (для обычной панели задач)
         public bool BattHeadphones { get; set; } = true;
         public bool BattMouse { get; set; } = true;
         public bool BattKeyboard { get; set; } = true;
         public bool BattWarn { get; set; } = true;           // предупреждать о низком заряде в Dynamic Island
-        public int BattWarnAt { get; set; } = 15;            // первое предупреждение, %
+        public int BattWarnAt { get; set; } = 10;            // первое предупреждение, % (с 0.12 — 10%)
         public int BattWarnLow { get; set; } = 5;            // второе, %
         public bool BattWarnSound { get; set; } = true;
 
@@ -132,6 +151,16 @@ namespace MizuEngine
         public bool PlusForever { get; set; }
         public DateTime PlusUntil { get; set; }
         public string PlusSeal { get; set; }                 // «печать» на статусе: без неё сохранённый Plus не включается
+        public List<long> PlusSeen { get; set; } = new List<long>();   // выдачи Plus, с которыми уже поздравили (окно не открывается повторно)
+
+        // Диагностика (0.11.7): «Журнал нагрузки» — раз в 10 с пишет в perf.log, сколько процессора берёт MizuEngine
+        public bool PerfLogOn { get; set; }
+
+        // 0.12: качество графики (Настройки → Производительность). «auto» — по характеристикам компьютера
+        public string QualityMode { get; set; } = "auto";   // auto / max / balanced / light / potato
+        public int FpsLimit { get; set; }                   // 0 — по профилю, иначе 30 / 60 / 90 / 120 / 144
+        public int ParticlesPct { get; set; }               // 0 — по профилю, иначе 40 / 65 / 85 / 100
+        public string BlurMode { get; set; } = "auto";      // auto / on / off — размытие стекла
 
         // Muzule (Claude внутри MizuEngine, только Mizu Plus; ключ Claude API хранится отдельно, зашифрованным — muzule\key.bin)
         public string MuzuleModel { get; set; } = "claude-sonnet-5-5";   // модель по умолчанию
@@ -209,12 +238,15 @@ namespace MizuEngine
             SoundPack = UiSounds.Valid(SoundPack);
             UiVolume = Math.Clamp(UiVolume, 0, 100);
             if (IslandFly != "up" && IslandFly != "down") IslandFly = "up";
+            if (IslandIconsAlign != "left" && IslandIconsAlign != "right") IslandIconsAlign = "center";
             IslandWidth = Math.Clamp(IslandWidth, 90, 260);
             IslandHeight = Math.Clamp(IslandHeight, 24, 56);
             IslandRound = Math.Clamp(IslandRound, 0, 100);
             IslandBounce = Math.Clamp(IslandBounce, 0, 100);
             IslandSpring = Math.Clamp(IslandSpring, 0, 100);
             if (IslandLayer != "top" && IslandLayer != "always" && IslandLayer != "desktop") IslandLayer = "top";
+            if (FirstRunDone && !OnboardingDone) OnboardingDone = true;   // 0.12: знакомство — только новичкам, кто обновился — его не видит
+            if (!BattWarnMigrated) { if (BattWarnAt == 15) BattWarnAt = 10; BattWarnMigrated = true; }
             BattWarnAt = Math.Clamp(BattWarnAt, 5, 50);
             BattWarnLow = Math.Clamp(BattWarnLow, 1, Math.Max(1, BattWarnAt - 1));
             MsgVolume = Math.Clamp(MsgVolume, 0, 100);
@@ -222,6 +254,8 @@ namespace MizuEngine
             if (!ChatSounds.IsValid(MsgSoundOut, false, MsgCustomOut)) MsgSoundOut = "swoosh";
             GroupRead ??= new Dictionary<string, long>();
             ChatMuted ??= new List<string>();
+            PlusSeen ??= new List<long>();
+            if (PlusSeen.Count > 50) PlusSeen.RemoveRange(0, PlusSeen.Count - 50);
         }
 
         static bool _frozen;
@@ -252,13 +286,17 @@ namespace MizuEngine
 
         public void ApplyTo(SnowLayer layer)
         {
-            layer.TargetFlakes = Flakes;
-            layer.SnowOnWindows = SnowOnWindows;
-            layer.GroundDrift = GroundDrift;
+            bool ny = NewYearMode;
+            Eco.On = EcoMode;
+            // Новогодний режим: снега больше, сугробы на окнах и над доком, гирлянда вверху экрана
+            layer.TargetFlakes = ny ? Math.Max(Flakes, 520) : Flakes;
+            layer.SnowOnWindows = SnowOnWindows || ny;
+            layer.GroundDrift = GroundDrift || ny;
+            layer.NewYear = ny;
             layer.CursorScrape = CursorScrape;
             layer.CustomParticlePath = CustomParticle;
             // Эффект Plus без подписки не включается (настройка сохраняется — вернётся вместе с Plus)
-            layer.Weather = IsPlusWeather(Weather) && !Plus.IsActive ? "snow" : Weather;
+            layer.Weather = ny ? (Weather == "blizzard" ? "blizzard" : "snow") : IsPlusWeather(Weather) && !Plus.IsActive ? "snow" : Weather;
             layer.Paused = !EffectsOn;
             layer.CursorTrail = CursorTrail;
             layer.CursorReact = CursorReact;

@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -33,7 +33,8 @@ namespace MizuEngine
         // Один адрес качается один раз, даже если его попросили 20 аватарок сразу
         static readonly Dictionary<string, Task<byte[]>> Downloads = new Dictionary<string, Task<byte[]>>();
         static readonly SemaphoreSlim Gate = new SemaphoreSlim(6);   // не больше 6 загрузок одновременно
-        const int StrongMax = 160;
+        // На ПК с 4 ГБ памяти держим меньше готовых картинок
+        static readonly int StrongMax = DeviceProfile.RamMb > 0 && DeviceProfile.RamMb <= 6000 ? 70 : 160;
         static int _pruned;
 
         static string Folder => Path.Combine(Settings.Folder, "cache", "img");
@@ -43,6 +44,17 @@ namespace MizuEngine
             var c = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
             c.DefaultRequestHeaders.UserAgent.ParseAdd("MizuEngine");
             return c;
+        }
+
+        /// <summary>0.12: сколько картинок держим в памяти и сколько они весят (для «Что ест память»).</summary>
+        public static (int count, long bytes) Stats()
+        {
+            lock (Lock)
+            {
+                long b = 0;
+                foreach (var x in Strong.Values) if (x != null) b += (long)x.PixelWidth * x.PixelHeight * 4;
+                return (Strong.Count, b);
+            }
         }
 
         static string Key(string url, int px, bool square) => url + "|" + px + "|" + (square ? "s" : "r");

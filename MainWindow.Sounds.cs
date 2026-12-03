@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.IO;
 using System.Windows;
@@ -51,6 +51,8 @@ namespace MizuEngine
                 Anim.To(sc, ScaleTransform.ScaleYProperty, 1, 520, from: 0.4, ease: Anim.Spring);
             }
             _badgeShown = n;
+            _social?.RefreshGroupDots();
+            DockBadges.SetMizu(n);
         }
 
         // ================== уведомления в окне ==================

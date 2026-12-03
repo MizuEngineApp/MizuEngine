@@ -416,10 +416,13 @@ namespace MizuEngine
             _runOrder.RemoveAll(k => !groups.ContainsKey(k));
             var extra = _runOrder.Select(k => groups[k]).ToList();
 
+            var titles = new Dictionary<IntPtr, string>();
+            foreach (var w in wins) titles[w.Hwnd] = w.Title;
             foreach (var it in specs.Concat(extra))
             {
                 if (it.Windows.Count > 1) it.Windows.Sort((a, b) => Seen(a).CompareTo(Seen(b)));
                 it.Attention = it.Windows.Exists(h => _attention.Contains(h));
+                it.Badge = DockBadges.For(it, titles, _s);
             }
             if (extra.Count > 0 && specs.Exists(x => x.Kind == DockKind.App)) specs.Add(new DockItem { Kind = DockKind.Separator, Key = "sep:apps" });
             specs.AddRange(extra);
@@ -450,6 +453,7 @@ namespace MizuEngine
                 specs.Add(battItem);
             }
 
+            _view.SetNewYear(_s.NewYearMode);   // 0.12: гирлянда и сугроб на доке
             if (!_view.Dragging) Merge(specs);
             UpdateTrayCount();
 
@@ -485,6 +489,12 @@ namespace MizuEngine
                     ex.Sample = sp.Sample ?? ex.Sample;
                     if (sp.Attention && !ex.Attention) _view.Nudge(ex);
                     ex.Attention = sp.Attention;
+                    if (sp.Badge != ex.Badge)
+                    {
+                        if (sp.Badge > ex.Badge) ex.BadgePop = 0;     // цифра выросла — «подпрыгивает»
+                        ex.Badge = sp.Badge;
+                        _view.Wake();
+                    }
                     ex.PresenceTarget = 1;
                     if (ex.IconPath != sp.IconPath && sp.IconPath != null && ex.Icon == null && ex.Kind != DockKind.BattApp) LoadIcon(ex, sp.IconPath);
                     if (!wasRunning && ex.Windows.Count > 0 && !ex.Away && ex.Bounce >= 0) _view.Wake();

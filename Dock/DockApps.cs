@@ -198,6 +198,17 @@ namespace MizuEngine
         /// Иконка файла (exe, ярлыка или Store-приложения), как в Проводнике.
         /// Если её ещё нет в памяти — возвращает null и достаёт в отдельном потоке, потом вызывает done.
         /// </summary>
+        /// <summary>0.12: значки приложений в памяти (для «Что ест память»).</summary>
+        public static (int count, long bytes) IconStats()
+        {
+            lock (IconLock)
+            {
+                long b = 0;
+                foreach (var i in Icons.Values) if (i is System.Windows.Media.Imaging.BitmapSource bs) b += (long)bs.PixelWidth * bs.PixelHeight * 4;
+                return (Icons.Count, b);
+            }
+        }
+
         public static ImageSource IconFor(string path, Action<ImageSource> done)
         {
             if (string.IsNullOrEmpty(path)) return null;

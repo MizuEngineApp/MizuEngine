@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -126,7 +126,7 @@ namespace MizuEngine
         static void Watch()
         {
             if (!Running) return;
-            bool cover = _pauseFullscreen && SomethingFullscreen();
+            bool cover = (_pauseFullscreen && SomethingFullscreen()) || Eco.ShouldPause;   // 0.12: эко-режим
             if (cover == _paused) return;
             _paused = cover;
             foreach (var p in _players) { if (cover) p.Pause(); else p.Play(); }

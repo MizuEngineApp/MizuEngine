@@ -132,6 +132,8 @@ namespace MizuEngine
                 }
                 Current = string.IsNullOrEmpty(info.Title) && !info.Playing ? null : info;
             }
+            // 0x80070015 «устройство не готово»: плеер закрылся или ещё запускается — это не ошибка, просто музыки нет
+            catch (System.Runtime.InteropServices.COMException e) when ((uint)e.HResult == 0x80070015) { Current = null; }
             catch (Exception e) { Settings.Log(e); Current = null; }
             Changed?.Invoke();
         }

@@ -660,6 +660,7 @@ namespace MizuEngine
                 string text = await resp.Content.ReadAsStringAsync();
                 JsonNode json = null;
                 if (!string.IsNullOrWhiteSpace(text)) { try { json = JsonNode.Parse(text); } catch { } }
+                NetFails = 0;   // сервер ответил — связь есть
                 if (resp.IsSuccessStatusCode) return (json, null, (int)resp.StatusCode);
 
                 // Понятный текст ошибки: из базы приходит «message», из входа — «msg» или «error_description»
@@ -668,9 +669,31 @@ namespace MizuEngine
             }
             catch (Exception e)
             {
-                Settings.Log(e);
+                LogNetwork(e);
                 return (null, "network", 0);
             }
+        }
+
+        /// <summary>Сколько запросов подряд не дошли до сервера (нет интернета, VPN, DNS). 0 — связь есть.</summary>
+        public static int NetFails { get; private set; }
+        static DateTime _netLoggedAt = DateTime.MinValue;
+        static int _netHidden;
+
+        /// <summary>
+        /// Без связи запросы падают каждые несколько секунд (сообщения, «в сети», Plus) — раньше каждая ошибка писалась
+        /// в error.log с полным стеком (сотни записей, журнал за пару дней дорастал до 1 МБ). Теперь сетевые ошибки —
+        /// одной строкой и не чаще раза в 10 минут; остальные ошибки пишутся как раньше.
+        /// </summary>
+        static void LogNetwork(Exception e)
+        {
+            bool net = e is HttpRequestException || e is TaskCanceledException || e is System.Net.Sockets.SocketException || e is System.IO.IOException;
+            if (!net) { Settings.Log(e); return; }
+            NetFails++;
+            if ((DateTime.UtcNow - _netLoggedAt).TotalMinutes < 10) { _netHidden++; return; }
+            _netLoggedAt = DateTime.UtcNow;
+            string why = e.InnerException != null ? e.Message + " → " + e.InnerException.Message : e.Message;
+            Settings.Log(new Exception($"Нет связи с сервером: {why}" + (_netHidden > 0 ? $" (ещё {_netHidden} таких ошибок за 10 мин не записано)" : "")));
+            _netHidden = 0;
         }
 
         static string RandomString(int len)

@@ -38,6 +38,16 @@ namespace MizuEngine
             }
         }
 
+        // 0.12: «Новогодний режим» — гирлянда вдоль верха экрана поверх обычного снега
+        bool _newYear;
+        Geometry _nyWire;
+        readonly List<Flake> _bulbs = new List<Flake>();
+        public bool NewYear
+        {
+            get => _newYear;
+            set { if (_newYear == value) return; _newYear = value; _bulbs.Clear(); _nyWire = null; }
+        }
+
         ImageSource _sprite;
         string _spritePath;
         /// <summary>Своя картинка-частица (PNG). Загружается один раз при смене файла.</summary>
@@ -283,6 +293,29 @@ namespace MizuEngine
             _slow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
             _slow.Tick += (s, e) => SlowTick();
             _slow.Start();
+            _trailPoll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+            _trailPoll.Tick += (s, e) => TrailPoll();
+        }
+
+        // ================== искры за курсором без лишних кадров ==================
+        // Раньше включённые «искры за курсором» держали окно на весь экран в режиме «рисуем каждый кадр» всегда —
+        // даже когда эффекты выключены и мышь стоит на месте (до 280 перерисовок экрана в секунду на мониторе 280 Гц).
+        // Теперь, пока мышь не двигается и искр нет, кадры не считаются: раз в 40 мс только спрашиваем, где курсор.
+
+        readonly DispatcherTimer _trailPoll;
+        DateTime _cursorMovedAt = DateTime.MinValue;
+        static double MinFrame => Eco.MinFrame;   // 0.12: в эко-режиме — 30 кадров в секунду
+        // было: const double MinFrame = 1.0 / 75;   // не чаще ~75 кадров в секунду (на 60 Гц — каждый кадр, на 144–280 Гц — через один-три)
+
+        bool TrailMoving => _trail && (DateTime.UtcNow - _cursorMovedAt).TotalMilliseconds < 250;
+
+        void TrailPoll()
+        {
+            if (!Native.GetCursorPos(out var p)) return;
+            if (p.X == _lastCursor.X && p.Y == _lastCursor.Y) return;
+            // _lastCursor не трогаем: первый кадр рассыплет искры от старой точки до новой — без «дырки» в начале следа
+            _cursorMovedAt = DateTime.UtcNow;
+            UpdateRunning();
         }
 
         // ================== публичные команды ==================
@@ -297,6 +330,8 @@ namespace MizuEngine
             _occluders.Clear();
             _flakes.Clear();
             _wire = null;
+            _bulbs.Clear();
+            _nyWire = null;
             BuildGround();
             UpdateRunning();
         }
@@ -311,8 +346,12 @@ namespace MizuEngine
 
         void UpdateRunning()
         {
-            bool run = _screenW > 0 && !_fullscreenHidden && (!_paused || _trail || _sparks.Count > 0);
+            bool can = _screenW > 0 && !_fullscreenHidden;
+            bool run = can && (!_paused || _sparks.Count > 0 || TrailMoving);
             Visibility = _fullscreenHidden ? Visibility.Hidden : Visibility.Visible;
+            // Кадры стоят, а искры включены — следим за курсором дёшево (без перерисовки экрана)
+            bool poll = can && _trail && !run;
+            if (_trailPoll != null && poll != _trailPoll.IsEnabled) { if (poll) _trailPoll.Start(); else _trailPoll.Stop(); }
             if (run == _running) return;
             _running = run;
             _lastRender = TimeSpan.Zero;
@@ -324,7 +363,8 @@ namespace MizuEngine
         void SlowTick()
         {
             if (_screenW == 0) return;
-            bool fs = _tracker.ForegroundIsFullscreen(OwnHwnd, _screenW, _screenH);
+            // 0.12: в эко-режиме эффекты ещё и спят в играх (даже в окне) и на батарее ноутбука
+            bool fs = _tracker.ForegroundIsFullscreen(OwnHwnd, _screenW, _screenH) || Eco.ShouldPause;
             if (fs != _fullscreenHidden) { _fullscreenHidden = fs; UpdateRunning(); }
             if (_running && !_paused) RefreshWindows();
         }
@@ -335,6 +375,9 @@ namespace MizuEngine
         {
             var now = ((RenderingEventArgs)e).RenderingTime;
             if (now == _lastRender) return;
+            // Монитор 144–280 Гц: окно на весь экран не перерисовываем чаще ~75 раз в секунду (глазу не видно, процессору — очень)
+            if (_lastRender != TimeSpan.Zero && (now - _lastRender).TotalSeconds < MinFrame) return;
+            PerfLog.SnowFrames++;
             double dt = _lastRender == TimeSpan.Zero ? 1.0 / 60 : (now - _lastRender).TotalSeconds;
             _lastRender = now;
             dt = Math.Min(dt, 0.05);
@@ -351,7 +394,7 @@ namespace MizuEngine
             // Сияние и «цифровой дождь» рисуют много — им хватает 30 кадров в секунду
             bool heavy = !_paused && (_weather == "aurora" || _weather == "matrix");
             if (!heavy || (++_frameNo & 1) == 0) InvalidateVisual();
-            if (_paused && !_trail && _sparks.Count == 0) UpdateRunning();
+            if (_paused && !TrailMoving && _sparks.Count == 0) UpdateRunning();
         }
 
         // ================== окна и сугробы ==================
@@ -472,7 +515,10 @@ namespace MizuEngine
 
         // ================== физика ==================
 
-        int Target => _weather switch
+        // 0.12: количество частиц умножается на профиль качества (на слабых ПК меньше, на мощных — как задумано)
+        int Target => (int)Math.Round(TargetRaw * Quality.Particles);
+
+        int TargetRaw => _weather switch
         {
             "rain" => (int)(TargetFlakes * 1.2),
             "sakura" => Math.Max(20, TargetFlakes / 3),
@@ -661,7 +707,9 @@ namespace MizuEngine
         }
 
         /// <summary>Гирлянда вдоль верхнего края экрана: провод провисает дугами, на нём лампочки пяти цветов.</summary>
-        void BuildGarland()
+        void BuildGarland() => _wire = MakeGarland(_flakes);
+
+        Geometry MakeGarland(List<Flake> into)
         {
             double top = SystemParameters.WorkArea.Top * _scale;
             int arcs = Math.Max(2, (int)Math.Round(_screenW / 380.0));
@@ -675,14 +723,14 @@ namespace MizuEngine
                 for (double x = 8; x <= _screenW; x += 8) ctx.LineTo(new Point(x, WireY(Math.Min(x, _screenW - 0.01))), true, true);
             }
             geo.Freeze();
-            _wire = geo;
 
             int n = Math.Max(10, _screenW / 46);
             for (int i = 0; i < n; i++)
             {
                 double x = (i + 0.5) * _screenW / n;
-                _flakes.Add(new Flake { X = x, Y = WireY(x) + 10, R = 5.5, Tint = i % GarlandColors.Length, Phase = i });
+                into.Add(new Flake { X = x, Y = WireY(x) + 10, R = 5.5, Tint = i % GarlandColors.Length, Phase = i });
             }
+            return geo;
         }
 
         static double TurnTo(double a, double target, double maxStep)
@@ -747,6 +795,7 @@ namespace MizuEngine
             int normal = 0;
             foreach (var f in _flakes) if (!f.Loose) normal++;
 
+            if (_newYear && _weather != "garland" && _bulbs.Count == 0 && _screenW > 0) _nyWire = MakeGarland(_bulbs);
             if (_weather == "garland")
             {
                 if (normal == 0) BuildGarland();
@@ -1065,7 +1114,8 @@ namespace MizuEngine
             {
                 double dx = p.X - _lastCursor.X, dy = p.Y - _lastCursor.Y;
                 double dist = Math.Sqrt(dx * dx + dy * dy);
-                int n = Math.Min(6, (int)(dist / 9));
+                if (dist > 0.5) _cursorMovedAt = DateTime.UtcNow;   // мышь движется — кадры нужны
+                int n = Math.Min(6, (int)(dist * Quality.Particles / 9));   // на слабых ПК искр меньше
                 for (int k = 0; k < n && _sparks.Count < 400; k++)
                 {
                     double t = (k + 1.0) / n;
@@ -1265,6 +1315,13 @@ namespace MizuEngine
                             break;
                     }
                 }
+            }
+
+            // 0.12: новогодняя гирлянда — поверх снега
+            if (!_paused && _newYear && _nyWire != null && _weather != "garland")
+            {
+                dc.DrawGeometry(null, WirePen, _nyWire);
+                foreach (var b in _bulbs) DrawBulb(dc, b);
             }
 
             foreach (var s in _sparks)

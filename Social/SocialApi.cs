@@ -151,10 +151,19 @@ namespace MizuEngine
         public JsonNode Payload;
         public DateTime Created;
         public bool Read;                              // личные сообщения: собеседник уже прочитал
+        public bool Deleted;                           // 0.12: удалено у всех
+        public DateTime? Edited;                       // 0.12: изменено
+
+        /// <summary>0.12: ответ на сообщение — {id, name, text} в payload.reply.</summary>
+        public JsonNode Reply => Payload?["reply"];
+        /// <summary>0.12: пересланное — {name, id} в payload.fwd.</summary>
+        public JsonNode Forward => Payload?["fwd"];
 
         public static ChatMessage From(JsonNode j) => new ChatMessage
         {
             Read = (bool?)j["read"] ?? false,
+            Deleted = (bool?)j["deleted"] ?? false,
+            Edited = DateTime.TryParse((string)j["edited_at"], out var ed) ? ed.ToLocalTime() : (DateTime?)null,
             Id = (long?)j["id"] ?? 0,
             GroupId = (long?)j["group_id"] ?? 0,
             Sender = (string)j["sender"],
@@ -774,8 +783,12 @@ namespace MizuEngine
             return rows?.Select(ChatMessage.From).ToList() ?? new List<ChatMessage>();
         }
 
-        public static async Task<string> SendGroupText(long groupId, string text) =>
-            MapError(await Supa.Insert("group_messages", new JsonObject { ["group_id"] = groupId, ["kind"] = "text", ["body"] = text }));
+        public static async Task<string> SendGroupText(long groupId, string text, JsonObject payload = null)
+        {
+            var row = new JsonObject { ["group_id"] = groupId, ["kind"] = "text", ["body"] = text };
+            if (payload != null) row["payload"] = payload;
+            return MapError(await Supa.Insert("group_messages", row));
+        }
 
         public static async Task<Profile> FindByHandle(string handle)
         {
@@ -1062,8 +1075,90 @@ namespace MizuEngine
             return rows?.Select(r => Profile.From(r["p"])).Where(p => p != null).ToList() ?? new List<Profile>();
         }
 
-        public static async Task<string> SendText(string friendId, string text) =>
-            MapError(await Supa.Insert("messages", new JsonObject { ["receiver"] = friendId, ["kind"] = "text", ["body"] = text }));
+        public static async Task<string> SendText(string friendId, string text, JsonObject payload = null)
+        {
+            var row = new JsonObject { ["receiver"] = friendId, ["kind"] = "text", ["body"] = text };
+            if (payload != null) row["payload"] = payload;
+            return MapError(await Supa.Insert("messages", row));
+        }
+
+        // ---------- 0.12: правка, удаление, реакции, закреп, «печатает…» (Server/v12.sql) ----------
+
+        public sealed class SyncChange
+        {
+            public long Id;
+            public string Body;
+            public bool Deleted;
+            public DateTime? Edited;
+            public List<(string emoji, string user)> Reactions = new List<(string, string)>();
+        }
+
+        public sealed class SyncResult
+        {
+            public string Now;                                  // время сервера — p_since для следующего запроса
+            public List<SyncChange> Changed = new List<SyncChange>();
+            public long PinId;                                  // 0 — ничего не закреплено
+            public string PinBody, PinSender, PinKind;
+            public List<string> Typing = new List<string>();
+        }
+
+        /// <summary>
+        /// Синхронизация открытой переписки (раз в ~2.5 с): что изменили/удалили/отметили реакцией после since,
+        /// закреп и кто печатает. typing=true — заодно «я печатаю». null — нет сети или база ещё без v12.sql.
+        /// </summary>
+        public static async Task<SyncResult> ChatSync(string peer, long group, string since, bool typing)
+        {
+            var args = new JsonObject
+            {
+                ["p_kind"] = group > 0 ? "g" : "u",
+                ["p_peer"] = group > 0 ? null : peer,
+                ["p_group"] = group > 0 ? group : (long?)null,
+                ["p_since"] = since,
+                ["p_typing"] = typing
+            };
+            var (json, err) = await Supa.Call("chat_sync", args);
+            if (err != null || json is not JsonObject o) return null;
+            var r = new SyncResult { Now = (string)o["now"] };
+            if (o["changed"] is JsonArray ch)
+                foreach (var x in ch)
+                {
+                    if (x == null) continue;
+                    var c = new SyncChange
+                    {
+                        Id = (long?)x["id"] ?? 0,
+                        Body = (string)x["body"] ?? "",
+                        Deleted = (bool?)x["deleted"] ?? false,
+                        Edited = DateTime.TryParse((string)x["edited_at"], out var ed) ? ed.ToLocalTime() : (DateTime?)null
+                    };
+                    if (x["reactions"] is JsonArray ra)
+                        foreach (var rr in ra) if (rr != null) c.Reactions.Add(((string)rr["emoji"] ?? "❤", (string)rr["user"]));
+                    r.Changed.Add(c);
+                }
+            if (o["pin"] is JsonObject pin)
+            {
+                r.PinId = (long?)pin["id"] ?? 0;
+                r.PinBody = (string)pin["body"];
+                r.PinSender = (string)pin["sender"];
+                r.PinKind = (string)pin["kind"];
+            }
+            if (o["typing"] is JsonArray ty)
+                foreach (var t in ty) { string id = (string)t; if (!string.IsNullOrEmpty(id)) r.Typing.Add(id); }
+            return r;
+        }
+
+        static string KindOf(long group) => group > 0 ? "g" : "u";
+
+        public static async Task<string> ToggleReaction(long group, long msgId, bool on, string emoji = "❤") =>
+            MapError((await Supa.Call("toggle_reaction", new JsonObject { ["p_kind"] = KindOf(group), ["p_id"] = msgId, ["p_on"] = on, ["p_emoji"] = emoji })).error);
+
+        public static async Task<string> EditMessage(long group, long msgId, string body) =>
+            MapError((await Supa.Call("edit_message", new JsonObject { ["p_kind"] = KindOf(group), ["p_id"] = msgId, ["p_body"] = body })).error);
+
+        public static async Task<string> DeleteMessage(long group, long msgId) =>
+            MapError((await Supa.Call("delete_message", new JsonObject { ["p_kind"] = KindOf(group), ["p_id"] = msgId })).error);
+
+        public static async Task<string> PinMessage(long group, long msgId, bool on) =>
+            MapError((await Supa.Call("pin_message", new JsonObject { ["p_kind"] = KindOf(group), ["p_id"] = msgId, ["p_on"] = on })).error);
 
         public static async Task<string> SendPreset(string friendId, PresetInfo preset)
         {
@@ -1098,6 +1193,11 @@ namespace MizuEngine
             // Лимит аккаунтов на ПК. Ошибку из правила регистрации сервер входа отдаёт как «Database error saving new user».
             if (e == "device_limit" || e.Contains("device_limit") || e.Contains("database error saving new user")) return Loc.T("err.device_limit");
             if (e == "accounts_full") return Loc.T("err.accounts_full");
+            // 0.12: пробный Plus и приглашения
+            foreach (var k in new[] { "trial_used", "trial_had_plus", "trial_unconfirmed", "trial_device",
+                                      "invite_already", "invite_too_late", "invite_not_found", "invite_self", "invite_no_device", "invite_same_pc" })
+                if (e.Contains(k)) return Loc.T("err." + k);
+            if (e.Contains("trial_start") || e.Contains("trial_status") || e.Contains("invite_claim") || e.Contains("invite_status")) return Loc.T("err.server_old");
             if (e == "old_password") return Loc.T("err.old_password");
             if (e.Contains("handle_cooldown")) return Loc.T("err.handle_cooldown");
             // Посты обычных людей (guard_post): мало часов, чаще раза в 10 минут, картинка, длина
@@ -1139,6 +1239,14 @@ namespace MizuEngine
             if (e.Contains("anim_bad")) return Loc.T("err.upload");
             if ((e.Contains("could not find") || e.Contains("does not exist") || e.Contains("schema cache")) &&
                 (e.Contains("links") || e.Contains("np_vis") || e.Contains("banner_fx") || e.Contains("avatar_frame") || e.Contains("banner_anim") || e.Contains("avatar_anim") || e.Contains("now_playing")))
+                return Loc.T("err.server_old");
+            // 0.12: чаты (v12.sql)
+            if (e.Contains("edit_denied")) return Loc.T("chats.err.edit");
+            if (e.Contains("delete_denied")) return Loc.T("chats.err.delete");
+            if (e.Contains("pin_denied")) return Loc.T("chats.err.pin");
+            if (e.Contains("bad_body")) return Loc.T("err.post_empty");
+            if ((e.Contains("could not find") || e.Contains("does not exist") || e.Contains("schema cache")) &&
+                (e.Contains("chat_sync") || e.Contains("toggle_reaction") || e.Contains("edit_message") || e.Contains("delete_message") || e.Contains("pin_message")))
                 return Loc.T("err.server_old");
             if (e.Contains("nick_cooldown")) return Loc.T("err.nick_cooldown");
             if (e.Contains("handle_format")) return Loc.T("err.handle_format");

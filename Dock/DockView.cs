@@ -27,6 +27,8 @@ namespace MizuEngine
         public double Presence, PresenceTarget = 1, Size, X, W;
         public double Shift;                // плавный сдвиг после перестановки значков (уходит в 0)
         public double Bounce = -1;          // время прыжка при запуске, -1 — не прыгает
+        public int Badge;                   // 0.12: цифра непрочитанного (0 — нет)
+        public double BadgePop = 1;         // 0.12: анимация появления цифры (0 → 1)
     }
 
     /// <summary>
@@ -275,6 +277,7 @@ namespace MizuEngine
                 changed |= Approach(ref it.Presence, it.PresenceTarget, dt, 9);
                 changed |= Approach(ref it.Shift, 0, dt, 14, 0.2);
                 if (it.PresenceTarget == 0 && it.Presence < 0.004) { Items.RemoveAt(i); changed = true; continue; }
+                if (it.BadgePop < 1) { it.BadgePop = Math.Min(1, it.BadgePop + dt / 0.5); changed = true; }
                 if (it.Bounce >= 0)
                 {
                     it.Bounce += dt;
@@ -494,6 +497,7 @@ namespace MizuEngine
             dc.DrawRoundedRectangle(Shadow, null, new Rect(Pill.X - 1, Pill.Y + 3, Pill.Width + 2, Pill.Height), rad + 1, rad + 1);
             dc.DrawRoundedRectangle(Fill, Rim, Pill, rad, rad);
             dc.DrawRoundedRectangle(Shine, null, new Rect(Pill.X + 1, Pill.Y + 1, Pill.Width - 2, Pill.Height * 0.55), rad - 1, rad - 1);
+            if (NewYear) DrawNewYear(dc, rad);
 
             double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             PrepareTexts(dpi);
@@ -564,6 +568,7 @@ namespace MizuEngine
                     else if (it.Icon != null) dc.DrawImage(it.Icon, rect);
                     else DrawGeneric(dc, rect, it.Name, dpi);
                     if (it.Kind == DockKind.BattApp) DrawDownloadBadge(dc, rect);
+                    if (it.Badge > 0 && it.Kind == DockKind.App) DrawCountBadge(dc, rect, it, dpi);
                     if (it == _pressed) dc.Pop();
                     // Точка под открытым приложением (оранжевая — приложение просит внимания)
                     if (it.Windows.Count > 0 && !it.Away)
@@ -640,6 +645,120 @@ namespace MizuEngine
         static readonly Brush BadgeBlue = Frozen(new LinearGradientBrush(Color.FromRgb(0x5A, 0xA8, 0xFF), Color.FromRgb(0x1F, 0x5F, 0xF0), 90));
         static readonly Pen BadgeRim = Frozen(new Pen(new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)), 1.6));
         static readonly Pen ArrowPen = Frozen(new Pen(Brushes.White, 1.7) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
+
+        // ================== 0.12: новогодний режим — гирлянда и сугроб на доке ==================
+
+        public bool NewYear { get; private set; }
+        System.Windows.Threading.DispatcherTimer _nyTimer;
+        readonly System.Diagnostics.Stopwatch _nyClock = System.Diagnostics.Stopwatch.StartNew();
+        StreamGeometry _drift, _wireGeo;
+        double _driftW, _driftX;
+
+        static readonly Color[] NyColors = { Color.FromRgb(0xFF, 0x4D, 0x4D), Color.FromRgb(0xFF, 0xD2, 0x3F), Color.FromRgb(0x4C, 0xE0, 0x7A), Color.FromRgb(0x4D, 0xA8, 0xFF), Color.FromRgb(0xFF, 0x7A, 0xD9) };
+        static readonly Brush[][] NyGlow = Array.ConvertAll(NyColors, c =>
+        {
+            var levels = new Brush[8];
+            for (int i = 0; i < 8; i++) levels[i] = Frozen(new SolidColorBrush(Color.FromArgb((byte)(20 + i * 18), c.R, c.G, c.B)));
+            return levels;
+        });
+        static readonly Brush[] NyBulb = Array.ConvertAll(NyColors, c => Frozen(new SolidColorBrush(c)));
+        static readonly Brush[] NyDim = Array.ConvertAll(NyColors, c => Frozen(new SolidColorBrush(Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55)))));
+        static readonly Pen NyWire = Frozen(new Pen(new SolidColorBrush(Color.FromArgb(0xCC, 0x1E, 0x3A, 0x22)), 1.3));
+        static readonly Brush DriftFill = Frozen(new LinearGradientBrush(Color.FromRgb(0xFF, 0xFF, 0xFF), Color.FromRgb(0xDC, 0xEA, 0xFF), 90));
+        static readonly Pen DriftRim = Frozen(new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0x9F, 0xB8, 0xD8)), 0.8));
+
+        /// <summary>Включить/выключить украшения. Огоньки мигают — док перерисовывается 6 раз в секунду (в эко-режиме — 3).</summary>
+        public void SetNewYear(bool on)
+        {
+            if (on == NewYear) return;
+            NewYear = on;
+            if (on)
+            {
+                _nyTimer ??= new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render);
+                _nyTimer.Interval = TimeSpan.FromMilliseconds(Eco.On ? 330 : 160);
+                _nyTimer.Tick -= NyTick;
+                _nyTimer.Tick += NyTick;
+                _nyTimer.Start();
+            }
+            else _nyTimer?.Stop();
+            InvalidateVisual();
+        }
+
+        void NyTick(object sender, EventArgs e)
+        {
+            if (IsVisible && !_hooked && _hide < 0.9) InvalidateVisual();   // во время анимации док и так рисуется каждый кадр
+        }
+
+        void DrawNewYear(DrawingContext dc, double rad)
+        {
+            double left = Pill.Left + rad * 0.55, right = Pill.Right - rad * 0.55, w = right - left;
+            if (w < 40) return;
+            // Провод провисает дугами чуть ниже верхнего края, на нём лампочки
+            double top = Pill.Top + 3;
+            int arcs = Math.Max(3, (int)Math.Round(w / 95));
+            double seg = w / arcs;
+            double Wire(double x) => top + 6 * Math.Sin(Math.PI * (((x - left) % seg) / seg));
+            if (_wireGeo == null || Math.Abs(_driftW - w) > 0.5 || Math.Abs(_driftX - left) > 0.5)
+            {
+                _driftW = w; _driftX = left;
+                _wireGeo = new StreamGeometry();
+                using (var ctx = _wireGeo.Open())
+                {
+                    ctx.BeginFigure(new Point(left, Wire(left)), false, false);
+                    for (double x = left + 4; x <= right; x += 4) ctx.LineTo(new Point(x, Wire(Math.Min(x, right - 0.01))), true, true);
+                }
+                _wireGeo.Freeze();
+                // Сугроб: мягкие «горки» вдоль верхнего края
+                _drift = new StreamGeometry();
+                using (var ctx = _drift.Open())
+                {
+                    ctx.BeginFigure(new Point(left - 4, Pill.Top + 2.5), true, true);
+                    for (double x = left - 4; x <= right + 4; x += 3)
+                    {
+                        double k = Math.Min(1, Math.Min(x - (left - 4), right + 4 - x) / 18);   // к краям сугроб сходит на нет
+                        double h = (2.2 + 2.6 * Math.Abs(Math.Sin(x * 0.043 + 1.3)) + 1.6 * Math.Abs(Math.Sin(x * 0.117 + 0.4))) * k;
+                        ctx.LineTo(new Point(x, Pill.Top + 1.5 - h), true, true);
+                    }
+                    ctx.LineTo(new Point(right + 4, Pill.Top + 2.5), true, true);
+                }
+                _drift.Freeze();
+            }
+            dc.DrawGeometry(null, NyWire, _wireGeo);
+            double t = _nyClock.Elapsed.TotalSeconds;
+            int n = Math.Max(6, (int)(w / 24));
+            for (int i = 0; i < n; i++)
+            {
+                double x = left + (i + 0.5) * w / n;
+                var c = new Point(x, Wire(x) + 3.2);
+                int col = i % NyColors.Length;
+                double b = Motion.Off ? 1 : 0.5 + 0.5 * Math.Sin(t * 2.6 - i * 0.7);
+                dc.DrawEllipse(NyGlow[col][Math.Clamp((int)(b * 7.99), 0, 7)], null, c, 5.2, 5.2);
+                dc.DrawEllipse(b > 0.35 ? NyBulb[col] : NyDim[col], null, c, 2.4, 2.9);
+            }
+            dc.DrawGeometry(DriftFill, DriftRim, _drift);
+        }
+
+        static readonly Brush CountRed = Frozen(new LinearGradientBrush(Color.FromRgb(0xFF, 0x5E, 0x57), Color.FromRgb(0xE8, 0x2A, 0x20), 90));
+        static readonly Pen CountRim = Frozen(new Pen(new SolidColorBrush(Color.FromArgb(0x55, 0, 0, 0)), 0.8));
+
+        /// <summary>0.12: красная «пилюля» с числом непрочитанного в правом верхнем углу значка (как в macOS). Появляется с пружинкой.</summary>
+        void DrawCountBadge(DrawingContext dc, Rect icon, DockItem it, double dpi)
+        {
+            string txt = it.Badge > 99 ? "99+" : it.Badge.ToString(CultureInfo.InvariantCulture);
+            double fs = Math.Max(9.5, icon.Width * 0.24);
+            var n = Fmt(txt, Text, fs, White, dpi);
+            double h = Math.Max(16, fs + 7), w = Math.Max(h, n.Width + 9);
+            double cx = icon.Right - w * 0.32, cy = icon.Top + h * 0.32;
+            // Пружинка: 0 → 1.25 → 1
+            double t = it.BadgePop;
+            double k = t >= 1 ? 1 : t < 0.55 ? t / 0.55 * 1.25 : 1.25 - (t - 0.55) / 0.45 * 0.25;
+            if (k <= 0.01) return;
+            dc.PushTransform(new ScaleTransform(k, k, cx, cy));
+            var r = new Rect(cx - w / 2, cy - h / 2, w, h);
+            dc.DrawRoundedRectangle(CountRed, CountRim, r, h / 2, h / 2);
+            dc.DrawText(n, new Point(r.X + (w - n.Width) / 2, r.Y + (h - n.Height) / 2));
+            dc.Pop();
+        }
 
         /// <summary>Синий кружок со стрелкой вниз в углу значка бренда: «скачать программу».</summary>
         static void DrawDownloadBadge(DrawingContext dc, Rect icon)
@@ -757,6 +876,8 @@ namespace MizuEngine
 
         public static bool Present { get { Update(); return _present; } }
         public static int Percent { get { Update(); return _pct; } }
+        public static bool Charging { get { Update(); return _charging; } }   // 0.12: ноутбук на зарядке — о низком заряде не предупреждаем
+        static bool _charging;
 
         static void Update()
         {
@@ -768,6 +889,7 @@ namespace MizuEngine
                 _present = ps.BatteryChargeStatus != System.Windows.Forms.BatteryChargeStatus.NoSystemBattery
                         && ps.BatteryChargeStatus != System.Windows.Forms.BatteryChargeStatus.Unknown;
                 _pct = (int)Math.Round(Math.Clamp(ps.BatteryLifePercent, 0f, 1f) * 100);
+                _charging = ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
             }
             catch { _present = false; }
         }

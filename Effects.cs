@@ -29,6 +29,7 @@ namespace MizuEngine
             var thread = new Thread(() =>
             {
                 fx._d = Dispatcher.CurrentDispatcher;
+                PerfLog.NameThread("эффекты (снег, искры, FPS)");
                 fx._d.UnhandledException += (o, e) => { Settings.Log(e.Exception); e.Handled = true; };   // ошибка не роняет программу, а пишется в error.log
                 fx.Snow = new SnowWindow();
                 s.ApplyTo(fx.Snow.Layer);

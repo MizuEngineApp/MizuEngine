@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -27,10 +27,34 @@ namespace MizuEngine
             NotifyIslandSwitch.IsChecked = _s.IslandNotify;
             SafeRenderSwitch.IsChecked = _s.SafeRender;
             CloseToTraySwitch.IsChecked = _s.CloseToTray;
+            PerfLogSwitch.IsChecked = _s.PerfLogOn;
+            AddTourRestart();
             FillUiSoundChips();
             Loc.Changed += FillUiSoundChips;
             Supa.SessionChanged += OnSessionForSettings;
             Closed += (o, e) => { Loc.Changed -= FillUiSoundChips; Supa.SessionChanged -= OnSessionForSettings; };
+        }
+
+        /// <summary>0.12: «Пройти обучение заново» — внизу вкладки «Основные».</summary>
+        void AddTourRestart()
+        {
+            var sp = new StackPanel();
+            var row = new DockPanel();
+            var btn = new Button { Style = (Style)FindResource("PrimaryButton"), Content = Loc.T("tour.again"), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(btn, Dock.Right);
+            row.Children.Add(btn);
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
+            text.Children.Add(new TextBlock { Text = Loc.T("tour.again.t"), FontSize = 14.5, FontWeight = FontWeights.SemiBold });
+            text.Children.Add(new TextBlock { Text = Loc.T("tour.again.d"), Style = (Style)FindResource("Sub"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            row.Children.Add(text);
+            sp.Children.Add(row);
+            btn.Click += (o, e) =>
+            {
+                _s.FirstStepsHidden = false;
+                _s.Save();
+                ShowTour();
+            };
+            SetGeneral.Children.Add(new Border { Style = (Style)FindResource("Panel"), Margin = new Thickness(0, 14, 0, 0), Child = sp });
         }
 
         void OnSessionForSettings() => Dispatcher.BeginInvoke(new Action(() => { if (_setShown == SetAccount) BuildAccountTab(); }));
@@ -39,22 +63,23 @@ namespace MizuEngine
 
         void SetTab_Click(object sender, RoutedEventArgs e) =>
             ShowSettingsTab(sender == SetTabSound ? "sound" : sender == SetTabNotify ? "notify" : sender == SetTabAccount ? "account"
-                          : sender == SetTabWindow ? "window" : sender == SetTabData ? "data" : "general");
+                          : sender == SetTabWindow ? "window" : sender == SetTabData ? "data" : sender == SetTabPerf ? "perf" : "general");
 
         /// <summary>Открыть вкладку настроек (из «Чатов» кнопкой 🔊 — сразу «Звук»).</summary>
         internal void ShowSettingsTab(string tab)
         {
             FrameworkElement page = tab switch
             {
-                "sound" => SetSound, "notify" => SetNotify, "account" => SetAccount, "window" => SetWindow, "data" => SetData, _ => SetGeneral
+                "sound" => SetSound, "notify" => SetNotify, "account" => SetAccount, "window" => SetWindow, "data" => SetData, "perf" => SetPerf, _ => SetGeneral
             };
             var pill = tab switch
             {
-                "sound" => SetTabSound, "notify" => SetTabNotify, "account" => SetTabAccount, "window" => SetTabWindow, "data" => SetTabData, _ => SetTabGeneral
+                "sound" => SetTabSound, "notify" => SetTabNotify, "account" => SetTabAccount, "window" => SetTabWindow, "data" => SetTabData, "perf" => SetTabPerf, _ => SetTabGeneral
             };
             pill.IsChecked = true;
             if (page == SetAccount) BuildAccountTab();
             if (page == SetData) UpdateCacheSize();
+            if (page == SetPerf) BuildPerfTab(); else StopPerfTimer();
             if (page == SetNotify) NotifyIslandSwitch.IsChecked = _s.IslandNotify;   // могли поменять на странице «Док»
             if (page == _setShown) return;
 
@@ -162,6 +187,23 @@ namespace MizuEngine
             string log = Path.Combine(Settings.Folder, "error.log");
             if (!File.Exists(log)) { ShowToast(Loc.T("set.data.nolog")); return; }
             try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + log + "\"") { UseShellExecute = true }); }
+            catch (Exception ex) { Settings.Log(ex); }
+        }
+
+        /// <summary>«Журнал нагрузки»: раз в 10 с — сколько процессора берут MizuEngine и система (perf.log).</summary>
+        void PerfLog_Click(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            _s.PerfLogOn = PerfLogSwitch.IsChecked == true;
+            _s.Save();
+            PerfLog.Apply();
+            ShowToast(Loc.T(_s.PerfLogOn ? "set.data.perf.on" : "set.data.perf.off"));
+        }
+
+        void OpenPerfLog_Click(object sender, RoutedEventArgs e)
+        {
+            if (!File.Exists(PerfLog.LogPath)) { ShowToast(Loc.T("set.data.perf.none")); return; }
+            try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + PerfLog.LogPath + "\"") { UseShellExecute = true }); }
             catch (Exception ex) { Settings.Log(ex); }
         }
 

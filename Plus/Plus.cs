@@ -129,6 +129,11 @@ namespace MizuEngine
                     {
                         long id = (long?)g?["id"] ?? 0;
                         if (id == 0 || !_shown.Add(id)) continue;
+                        // Уже поздравляли (прошлый запуск), а отметка «прочитано» до сервера не дошла (не было связи) —
+                        // раньше окно MizuEngine открывалось и забирало фокус при каждом включении ПК. Теперь только отмечаем
+                        if (_s.PlusSeen.Contains(id)) { _ = Supa.Call("plus_ack", new JsonObject { ["p_id"] = id }); continue; }
+                        _s.PlusSeen.Add(id);
+                        _s.Save();
                         var grant = new PlusGrant
                         {
                             Id = id,

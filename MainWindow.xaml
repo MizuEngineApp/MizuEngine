@@ -139,7 +139,7 @@
                             <Border CornerRadius="18" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardRim}" BorderThickness="1"/>
                             <Border CornerRadius="18" Background="{DynamicResource CardShine}" IsHitTestVisible="False"/>
                             <Border x:Name="Hover" CornerRadius="18" Background="{DynamicResource HoverBg}" Opacity="0"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -177,7 +177,7 @@
                             <Grid.RenderTransform><ScaleTransform/></Grid.RenderTransform>
                             <Border CornerRadius="12" Background="{DynamicResource Accent}"/>
                             <Border x:Name="Hover" CornerRadius="12" Background="#26FFFFFF" Opacity="0"/>
-                            <ContentPresenter Margin="18,9" HorizontalAlignment="Center"/>
+                            <ContentPresenter Margin="18,9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -256,7 +256,7 @@
                             <Border CornerRadius="14" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardRim}" BorderThickness="1"/>
                             <Border x:Name="Hover" CornerRadius="14" Background="{DynamicResource HoverBg}" Opacity="0"/>
                             <Border x:Name="On" CornerRadius="14" Background="{DynamicResource Accent}" Opacity="0"/>
-                            <ContentPresenter Margin="16,7"/>
+                            <ContentPresenter Margin="16,7" VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -754,7 +754,27 @@
                                 <TextBlock Text="{DynamicResource nav.snow}" Style="{StaticResource H1}"/>
                                 <TextBlock Text="{DynamicResource snow.sub}" Style="{StaticResource Sub}"/>
 
+                                <!-- 0.12: новогодний режим одной кнопкой -->
                                 <Border Style="{StaticResource Panel}" Margin="0,22,0,0">
+                                    <DockPanel>
+                                        <CheckBox x:Name="NewYearSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center" Click="NewYear_Click"/>
+                                        <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="12" Margin="0,0,14,0" VerticalAlignment="Center">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                    <GradientStop Color="#FF6FB6FF" Offset="0"/>
+                                                    <GradientStop Color="#FF2F6BFF" Offset="1"/>
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                            <TextBlock Text="&#x2744;" FontSize="20" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{DynamicResource ny.title}" FontSize="15" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{DynamicResource ny.d}" Style="{StaticResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,2,10,0"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
                                     <StackPanel>
                                         <CheckBox x:Name="SnowOn" Style="{StaticResource Switch}" Content="{DynamicResource snow.enabled}" FontWeight="SemiBold" Click="SnowOn_Click"/>
                                         <TextBlock Text="{DynamicResource fx.weather}" Style="{StaticResource Label}"/>
@@ -928,6 +948,33 @@
                                             <CheckBox x:Name="IslandHideSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.hide}" Click="IslandOption_Click"/>
                                         </StackPanel>
                                     </Border>
+                                    <!-- 0.12: громкость, устройства, скриншоты -->
+                                    <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="{DynamicResource island.extra}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{DynamicResource island.extra.d}" Style="{StaticResource Sub}" FontSize="12" Margin="0,4,30,8" TextWrapping="Wrap"/>
+                                            <CheckBox x:Name="IslandHudSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.hud}" Click="IslandExtra_Click"/>
+                                            <CheckBox x:Name="IslandHideOsdSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.hideosd}" Click="IslandExtra_Click" Margin="22,0,0,0"/>
+                                            <TextBlock Text="{DynamicResource island.hideosd.d}" Style="{StaticResource Sub}" FontSize="12" Margin="22,0,30,6" TextWrapping="Wrap"/>
+                                            <CheckBox x:Name="IslandDevicesSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.devices}" Click="IslandExtra_Click"/>
+                                            <CheckBox x:Name="IslandShotsSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.shots}" Click="IslandExtra_Click"/>
+                                            <CheckBox x:Name="IslandShotsSaveSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.shots.save}" Click="IslandExtra_Click" Margin="22,0,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <!-- 0.12: таймер -->
+                                    <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="{DynamicResource island.timer.set}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{DynamicResource island.timer.set.d}" Style="{StaticResource Sub}" FontSize="12" Margin="0,4,30,8" TextWrapping="Wrap"/>
+                                            <CheckBox x:Name="TimerMenuSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.timer.bymenu}" Click="IslandExtra_Click"/>
+                                            <CheckBox x:Name="TimerWheelSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.timer.bywheel}" Click="IslandExtra_Click"/>
+                                            <CheckBox x:Name="TimerHotkeySwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.timer.bykey}" Click="IslandExtra_Click"/>
+                                            <CheckBox x:Name="TimerSoundSwitch" Style="{StaticResource Switch}" Content="{DynamicResource island.timer.sound}" Click="IslandExtra_Click"/>
+                                            <WrapPanel Margin="0,10,0,0">
+                                                <Button Style="{StaticResource GlassButton}" Content="{DynamicResource island.timer.try}" Click="IslandTimerTry_Click" Margin="0,0,8,0"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
                                     <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
                                         <StackPanel>
                                             <TextBlock Text="{DynamicResource island.fly}" FontWeight="SemiBold"/>
@@ -935,6 +982,17 @@
                                             <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                                 <RadioButton x:Name="IslandFlyUp" Style="{StaticResource Pill}" GroupName="islandfly" Content="{DynamicResource island.fly.up}" Click="IslandOption_Click" Margin="0,0,8,0"/>
                                                 <RadioButton x:Name="IslandFlyDown" Style="{StaticResource Pill}" GroupName="islandfly" Content="{DynamicResource island.fly.down}" Click="IslandOption_Click"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="{DynamicResource island.align}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{DynamicResource island.align.d}" Style="{StaticResource Sub}" FontSize="12" Margin="0,4,40,0"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                                <RadioButton x:Name="IslandAlignLeft" Style="{StaticResource Pill}" GroupName="islandalign" Content="{DynamicResource island.align.left}" Click="IslandOption_Click" Margin="0,0,8,0"/>
+                                                <RadioButton x:Name="IslandAlignCenter" Style="{StaticResource Pill}" GroupName="islandalign" Content="{DynamicResource island.align.center}" Click="IslandOption_Click" Margin="0,0,8,0"/>
+                                                <RadioButton x:Name="IslandAlignRight" Style="{StaticResource Pill}" GroupName="islandalign" Content="{DynamicResource island.align.right}" Click="IslandOption_Click"/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
@@ -1079,6 +1137,7 @@
                                     <RadioButton x:Name="SetTabNotify" Style="{StaticResource Pill}" GroupName="settabs" Content="{DynamicResource set.tab.notify}" Click="SetTab_Click" Margin="0,0,8,8"/>
                                     <RadioButton x:Name="SetTabAccount" Style="{StaticResource Pill}" GroupName="settabs" Content="{DynamicResource set.tab.account}" Click="SetTab_Click" Margin="0,0,8,8"/>
                                     <RadioButton x:Name="SetTabWindow" Style="{StaticResource Pill}" GroupName="settabs" Content="{DynamicResource set.tab.window}" Click="SetTab_Click" Margin="0,0,8,8"/>
+                                    <RadioButton x:Name="SetTabPerf" Style="{StaticResource Pill}" GroupName="settabs" Content="{DynamicResource set.tab.perf}" Click="SetTab_Click" Margin="0,0,8,8"/>
                                     <RadioButton x:Name="SetTabData" Style="{StaticResource Pill}" GroupName="settabs" Content="{DynamicResource set.tab.data}" Click="SetTab_Click" Margin="0,0,8,8"/>
                                 </WrapPanel>
 
@@ -1154,6 +1213,8 @@
                                     </StackPanel>
 
                                     <!-- Данные и память -->
+                                    <!-- 0.12: Производительность — эко-режим и «Что ест память» (собирается в коде) -->
+                                    <StackPanel x:Name="SetPerf" Visibility="Collapsed"/>
                                     <StackPanel x:Name="SetData" Visibility="Collapsed">
                                         <Border Style="{StaticResource Panel}">
                                             <StackPanel>
@@ -1163,6 +1224,13 @@
                                                     <Button Style="{StaticResource PrimaryButton}" Content="{DynamicResource set.data.open}" Click="OpenDataFolder_Click" Margin="0,0,10,0"/>
                                                     <Button Style="{StaticResource PrimaryButton}" Content="{DynamicResource set.data.log}" Click="OpenErrorLog_Click"/>
                                                 </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                                            <StackPanel>
+                                                <CheckBox x:Name="PerfLogSwitch" Style="{StaticResource Switch}" Content="{DynamicResource set.data.perf}" Click="PerfLog_Click"/>
+                                                <TextBlock Text="{DynamicResource set.data.perf.d}" Style="{StaticResource Sub}" FontSize="12" Margin="0,2,70,0"/>
+                                                <Button Style="{StaticResource PrimaryButton}" Content="{DynamicResource set.data.perf.open}" Click="OpenPerfLog_Click" HorizontalAlignment="Left" Margin="0,12,0,0"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Style="{StaticResource Panel}" Margin="0,14,0,0">

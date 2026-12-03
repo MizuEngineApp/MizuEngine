@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -17,7 +17,7 @@ namespace MizuEngine
     /// С подпиской: все функции Plus сразу настраиваются здесь — тема из видео, живые темы, живые обои,
     /// эффекты, курсоры и сборки от MizuEngine.
     /// </summary>
-    internal sealed class PlusPage
+    internal sealed partial class PlusPage
     {
         readonly Grid _host;
         readonly Settings _s;
@@ -66,7 +66,9 @@ namespace MizuEngine
             }
             else if (Plus.IsActive)
             {
+                root.Children.Add(TrialCard());   // 0.12: идёт пробный период — таймер до конца
                 if (!Plus.Forever) { root.Children.Add(Section("plus.extend")); root.Children.Add(PayBlock()); }
+                root.Children.Add(InviteSection());
                 root.Children.Add(Section("livebg.title"));
                 root.Children.Add(LiveBgLinkCard());
                 root.Children.Add(Section("plus.live_wallpapers"));
@@ -84,6 +86,8 @@ namespace MizuEngine
             {
                 root.Children.Add(Section("plus.choose"));
                 root.Children.Add(PayBlock());
+                root.Children.Add(TrialCard());   // 0.12: под покупкой — 3 дня бесплатно (пропадает, когда пробный период закончился)
+                root.Children.Add(InviteSection());
                 root.Children.Add(Section("plus.what"));
                 root.Children.Add(Features(false));
             }

@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,6 +14,7 @@ namespace MizuEngine
         public long Id, GroupId;
         public string FriendId, SenderId, Kind, Text, GroupName;
         public Profile Sender;
+        public bool Mention;                 // 0.12: в сообщении упомянули меня (@ник) — уведомим даже в чате без звука
         public string Key => GroupId > 0 ? "g:" + GroupId : "u:" + FriendId;
     }
 
@@ -37,6 +38,20 @@ namespace MizuEngine
 
         /// <summary>Сколько непрочитанных в группе (синяя точка у строки группы, 0.11.6).</summary>
         public static int GroupUnread(long gid) => _groupUnread.TryGetValue(gid, out int n) ? n : 0;
+
+        static HashSet<long> _groupMention = new HashSet<long>();
+
+        /// <summary>0.12: в непрочитанных группы есть упоминание меня — значок «@» у строки группы.</summary>
+        public static bool GroupMentioned(long gid) => _groupMention.Contains(gid);
+
+        /// <summary>0.12: есть ли в тексте @мой_ник.</summary>
+        public static bool MentionsMe(string text)
+        {
+            string h = SocialApi.MyProfile?.Handle;
+            if (string.IsNullOrEmpty(h) || string.IsNullOrEmpty(text) || text.IndexOf('@') < 0) return false;
+            return System.Text.RegularExpressions.Regex.IsMatch(text, @"(?<![\w@])@" + System.Text.RegularExpressions.Regex.Escape(h) + @"(?![A-Za-z0-9_])",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
 
         public static bool IsRequest(string id) => id != null && Requests.Contains(id);
 
@@ -126,6 +141,7 @@ namespace MizuEngine
                     _requestsAt = DateTime.MinValue;
                 }
                 string account = _me, me = Supa.Q(_me);
+                bool mentionsChanged = false;
                 var fresh = new List<InboxMessage>();
 
                 // 1) Личные: новые с прошлой проверки + сколько всего непрочитанных
@@ -182,33 +198,43 @@ namespace MizuEngine
                     if (account != Supa.Me) return;
                     long maxId = _lastGroup;
                     var perGroup = new Dictionary<long, int>();
+                    var mentioned = new HashSet<long>();
                     foreach (var r in grows ?? new System.Text.Json.Nodes.JsonArray())
                     {
                         long id = (long?)r["id"] ?? 0, gid = (long?)r["group_id"] ?? 0;
-                        if (id > ReadMark(gid)) { unread++; perGroup[gid] = perGroup.TryGetValue(gid, out int c) ? c + 1 : 1; }
+                        bool mention = MentionsMe((string)r["body"]);
+                        if (id > ReadMark(gid))
+                        {
+                            unread++;
+                            perGroup[gid] = perGroup.TryGetValue(gid, out int c) ? c + 1 : 1;
+                            if (mention) mentioned.Add(gid);
+                        }
                         // Уведомляем только о том, что пришло после прошлой проверки И ещё не прочитано.
                         // Раньше после пустой первой проверки отметка становилась 0, и при следующем открытии
                         // программы старые сообщения групп снова приходили уведомлениями.
                         if (_lastGroup >= 0 && id > _lastGroup && id > ReadMark(gid))
                             fresh.Add(new InboxMessage
                             {
-                                Id = id, GroupId = gid, SenderId = (string)r["sender"], Kind = (string)r["kind"] ?? "text", Text = (string)r["body"] ?? "",
+                                Id = id, GroupId = gid, SenderId = (string)r["sender"], Kind = (string)r["kind"] ?? "text", Text = (string)r["body"] ?? "", Mention = mention,
                                 GroupName = _groups.FirstOrDefault(g => g.Id == gid)?.Name
                             });
                         maxId = Math.Max(maxId, id);
                     }
                     _groupUnread = perGroup;
+                    if (!mentioned.SetEquals(_groupMention)) { _groupMention = mentioned; mentionsChanged = true; }
                     long newestRead = _groups.Max(g => ReadMark(g.Id));
                     _lastGroup = Math.Max(Math.Max(maxId, newestRead), Math.Max(0, _lastGroup));
                 }
                 else if (_lastGroup < 0) _lastGroup = 0;
 
+                if (mentionsChanged && unread == Unread && requestsUnread == RequestsUnread) Changed?.Invoke();
                 SetUnread(unread, requestsUnread);
 
                 // 3) Уведомления: не больше трёх за раз (после долгого перерыва не засыпаем экран карточками)
                 foreach (var m in fresh.Skip(Math.Max(0, fresh.Count - 3)))
                 {
-                    if (IsMuted(m.GroupId > 0 ? "g:" + m.GroupId : "u:" + m.FriendId)) continue;   // чат без уведомлений (0.11.6)
+                    if (!m.Mention && IsMuted(m.GroupId > 0 ? "g:" + m.GroupId : "u:" + m.FriendId)) continue;   // чат без уведомлений (0.11.6); упоминание — всё равно
+
                     m.Sender = await Person(m.SenderId);
                     if (account != Supa.Me) return;
                     try { Arrived?.Invoke(m); } catch (Exception e) { Settings.Log(e); }
@@ -218,6 +244,13 @@ namespace MizuEngine
             finally
             {
                 _busy = false;
+                // Нет связи с сервером — не стучимся каждые 6 секунд (каждая попытка — ожидание и ошибка), а раз в 30 с.
+                // Связь вернулась — снова каждые 6 с
+                if (_timer != null)
+                {
+                    var want = TimeSpan.FromSeconds(Supa.NetFails >= 2 ? 30 : 6);
+                    if (_timer.Interval != want) _timer.Interval = want;
+                }
                 if (_again) { _again = false; _ = Poll(); }
             }
         }

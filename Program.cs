@@ -34,6 +34,26 @@ namespace MizuEngine
             return true;
         }
 
+        /// <summary>
+        /// Автозапуск должен запускать ту копию, которая сейчас работает и обновляется сама (официальная сборка).
+        /// Раньше он мог остаться на out\MizuEngine.exe (сборка build.bat), хотя работала копия из share\ (обновлённая
+        /// кнопкой) — две разные версии. Выключенный автозапуск не трогаем; сборка build.bat автозапуск не переписывает.
+        /// </summary>
+        static void FixAutostart()
+        {
+            if (!Guard.Official) return;
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(MainWindow.RunKey, true);
+                if (key?.GetValue("MizuEngine") is not string cur) return;
+                string want = "\"" + Environment.ProcessPath + "\" --tray";
+                if (string.Equals(cur, want, StringComparison.OrdinalIgnoreCase)) return;
+                key.SetValue("MizuEngine", want);
+                PerfLog.Event($"автозапуск исправлен: было {cur} → стало {want}");
+            }
+            catch (Exception e) { Settings.Log(e); }
+        }
+
         [STAThread]
         public static void Main(string[] args)
         {
@@ -60,16 +80,34 @@ namespace MizuEngine
                 // Перезапуск (от администратора, после сброса или обновления): ждём, пока старая копия закроется
                 try { first = mutex.WaitOne(15000); } catch (AbandonedMutexException) { first = true; }
             }
-            if (!first) { show.Set(); return; }
+            if (!first)
+            {
+                // Вторая копия с --tray (автозапуск) НЕ открывает окно уже запущенной. Раньше открывала: если программа
+                // уже работала (например, вторая копия из другой папки в автозагрузке), через пару минут после включения ПК
+                // окно MizuEngine само выскакивало и забирало фокус
+                bool trayStart = Array.IndexOf(args, "--tray") >= 0;
+                PerfLog.Event($"повторный запуск: {Environment.ProcessPath} {string.Join(" ", args)} — " +
+                              (trayStart ? "окно не открываем (запуск в трей)" : "показываем окно уже запущенной копии"));
+                if (!trayStart) show.Set();
+                return;
+            }
 
             // Переезд со старого названия: папка с настройками и аккаунтами, автозапуск (Legacy.cs)
             Legacy.MigrateDataFolder();
             Legacy.MigrateAutostart(MainWindow.RunKey);
+            PerfLog.NameThread("главный (окно)");
+            PerfLog.Event($"запуск: {Environment.ProcessPath} {string.Join(" ", args)}");
+            FixAutostart();
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.DispatcherUnhandledException += (s, e) => { Settings.Log(e.Exception); e.Handled = true; };
 
             var settings = Settings.Load();
+            PerfLog.Start(settings);   // «Журнал нагрузки» (Настройки → Данные), если включён
+            // 0.12: какой это компьютер и какое качество графики ему подходит (быстро: реестр и функции Windows)
+            Quality.Init(settings);
+            Quality.ApplyUiFrameRate();
+            PerfLog.Event($"компьютер: {DeviceProfile.Cpu}, {DeviceProfile.Threads} потоков, {DeviceProfile.RamMb} МБ, {DeviceProfile.Gpu} ({DeviceProfile.VramMb} МБ), {DeviceProfile.RefreshHz} Гц → {DeviceProfile.Class}; качество {Quality.Level}, {Quality.Fps} к/с");
             // Прошлый запуск вылетел с включённым доком, а док теперь выключен — возвращаем панель задач
             if (settings.SavedTaskbarState >= 0 && !settings.DockEnabled) Taskbar.Restore(settings);
             // …и системную анимацию сворачивания (её выключает наша анимация «джинн»)
@@ -109,25 +147,38 @@ namespace MizuEngine
             // Главное окно создаётся, только когда его открывают, и полностью удаляется при закрытии в трей —
             // так в фоне программа занимает минимум памяти
             MainWindow main = null;
-            void Open()
+            // why — кто открыл окно (пишется в perf.log: так видно, что именно выводит окно на передний план)
+            void OpenWhy(string why)
             {
+                PerfLog.Event("окно открывается: " + why);
                 if (main == null)
                 {
                     main = new MainWindow(fx, settings);
                     main.Closed += (s, e) =>
                     {
                         main = null;
+                        PerfLog.WindowState = "трей";
                         MemoryKeeper.Soon(true);   // окно ушло в трей — отдаём память (как Discord/Telegram)
                     };
-                    main.StateChanged += (s, e) => { if (main?.WindowState == WindowState.Minimized) MemoryKeeper.Soon(false); };
+                    main.StateChanged += (s, e) =>
+                    {
+                        bool min = main?.WindowState == WindowState.Minimized;
+                        PerfLog.WindowState = min ? "свёрнуто" : "окно активно";
+                        if (min) MemoryKeeper.Soon(false);
+                    };
+                    main.Activated += (s, e) => PerfLog.WindowState = "окно активно";
+                    main.Deactivated += (s, e) => { if (main != null && main.WindowState != WindowState.Minimized) PerfLog.WindowState = "окно в фоне"; };
                 }
                 main.Show();
                 if (main.WindowState == WindowState.Minimized) main.WindowState = WindowState.Normal;
                 main.Activate();
             }
 
+            void Open() => OpenWhy("трей, док, Island или горячая клавиша");
+
             void Exit()
             {
+                PerfLog.Event("выход");
                 Watchdog.MarkCleanExit();   // это обычный выход, а не сбой — сторожу перезапускать не нужно
                 Online.GoOffline();   // друзья сразу видят серый кружок
                 NowPlayingSync.Clear();   // и «Сейчас слушает» пропадает сразу
@@ -140,13 +191,13 @@ namespace MizuEngine
             }
 
             using var tray = new Tray(fx, settings, Open, Exit);
-            Shell.OpenApp = () => app.Dispatcher.BeginInvoke(new Action(Open));   // «Настройки дока» в меню дока
+            Shell.OpenApp = () => app.Dispatcher.BeginInvoke(new Action(() => OpenWhy("док или Dynamic Island")));   // «Настройки дока» в меню дока
             // Заряд наушников, мыши и клавиатуры: в доке рядом с часами и (по желанию) значками в трее Windows
             DeviceBattery.Changed += () => Shell.Run(() => Shell.Dock?.RefreshAll());
             using var battTray = new BatteryTray(settings, app.Dispatcher, () => app.Dispatcher.BeginInvoke(new Action(Open)));
             DeviceBattery.Start(settings);
             // Новые сообщения: цифра на «Чатах», звук и уведомление в углу окна или экрана — даже когда окно закрыто
-            Notifier.OpenMain = Open;
+            Notifier.OpenMain = () => OpenWhy("клик по уведомлению о сообщении");
             Notifier.Init();
             Inbox.Start(settings);
             Online.Start();   // «в сети», пока программа запущена (даже в трее)
@@ -208,12 +259,12 @@ namespace MizuEngine
             // Подписка выдана (донат или админ) — открываем окно и поздравляем
             Plus.Granted += g =>
             {
-                Open();
+                OpenWhy("выдан Mizu Plus — поздравление");
                 main?.CelebratePlus(g);
             };
             LiveWallpaper.Sync(settings);   // живые обои с прошлого раза (если Plus есть)
             ThreadPool.RegisterWaitForSingleObject(quit, (st, timedOut) => app.Dispatcher.BeginInvoke(new Action(Exit)), null, -1, true);
-            ThreadPool.RegisterWaitForSingleObject(show, (st, timedOut) => app.Dispatcher.BeginInvoke(new Action(Open)), null, -1, false);
+            ThreadPool.RegisterWaitForSingleObject(show, (st, timedOut) => app.Dispatcher.BeginInvoke(new Action(() => OpenWhy("повторный запуск MizuEngine.exe без --tray"))), null, -1, false);
 
             // Через 3 и 15 секунд записываем, какие окна у программы и где они (для поиска ошибок)
             foreach (int sec in new[] { 3, 15 })
@@ -225,7 +276,7 @@ namespace MizuEngine
 
             // Память: в фоне программа отдаёт Windows всё, что сейчас не нужно; раз в минуту цифры — в mem.log
             MemoryKeeper.Start(() => main);
-            if (Array.IndexOf(args, "--tray") < 0) Open();   // при автозапуске стартуем свёрнутыми в трей
+            if (Array.IndexOf(args, "--tray") < 0) OpenWhy("запуск без --tray (" + (args.Length == 0 ? "обычный" : string.Join(" ", args)) + ")");   // при автозапуске стартуем свёрнутыми в трей
             app.Run();
         }
     }

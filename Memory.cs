@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.IO;
 using System.Runtime;
@@ -77,8 +77,10 @@ namespace MizuEngine
                 var c = Counters();
                 // Окно в трее: раз в 3 минуты (если куча выросла) ещё и полная уборка с уплотнением — в фоне её не видно
                 bool deep = w == null && (now - _lastDeep).TotalMinutes >= 3 && GC.GetTotalMemory(false) - _heapAfterDeep > 8L << 20;
-                bool grew = c.ws - _wsAfterTrim > (hidden ? 12L << 20 : 24L << 20);
-                bool due = (now - _lastTrim).TotalSeconds >= (hidden ? 30 : 60) && (grew || (now - _lastTrim).TotalMinutes >= 5);
+                // Не чаще раза в 2 минуты (раньше — каждые 30 с): после каждой «уборки» Windows подгружает нужные страницы
+                // обратно, и при частой уборке программа больше тратила процессор на эту подгрузку, чем экономила памяти
+                bool grew = c.ws - _wsAfterTrim > (hidden ? 24L << 20 : 48L << 20);
+                bool due = (now - _lastTrim).TotalSeconds >= (hidden ? 120 : 300) && (grew || (now - _lastTrim).TotalMinutes >= 10);
                 if (deep || due) Trim(deep);
             }
             catch (Exception e) { Settings.Log(e); }
@@ -130,6 +132,9 @@ namespace MizuEngine
             }
             catch { }
         }
+
+        /// <summary>0.12: для страницы «Что ест память».</summary>
+        public static (long ws, long privWs, long priv) Snapshot() => Counters();
 
         static (long ws, long privWs, long priv) Counters()
         {

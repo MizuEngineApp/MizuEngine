@@ -89,27 +89,37 @@ namespace MizuEngine
         static readonly Dictionary<string, int> _warned = new Dictionary<string, int>();   // устройство → 0 нет, 1 первое, 2 второе
 
         /// <summary>
-        /// Заряд опустился до первого порога (по умолчанию 15%) — капсула Dynamic Island показывает «Мышь: осталось 15%» со звуком.
+        /// 0.12: заряд опустился до первого порога (по умолчанию 10%) — в Dynamic Island карточка с кольцом заряда и звуком.
         /// До второго (5%) — ещё раз. Поставили на зарядку (выше порога на 5%) — предупреждения снова «взводятся».
+        /// Следим за всем, что садится: наушники, мышь, клавиатура, геймпад и сам ноутбук — даже если в доке они скрыты.
         /// </summary>
         static void CheckLow(List<Info> list)
         {
             var s = _s;
             if (s == null || !s.BattWarn) return;
-            foreach (var d in Visible(s))
+            var items = new List<(string id, string name, string glyph, int pct)>();
+            foreach (var d in list)
+                if (d.Percent >= 0) items.Add((d.Kind + ":" + d.Name, string.IsNullOrEmpty(d.Name) ? KindName(d.Kind) : d.Name, Glyph(d.Kind), d.Percent));
+            if (SystemInfoBattery.Present && !SystemInfoBattery.Charging)
+                items.Add(("laptop", Loc.T("batt.laptop"), "\uE850", SystemInfoBattery.Percent));
+            foreach (var (id, name, glyph, pct) in items)
             {
-                if (d.Percent < 0) continue;
-                string id = d.Kind + ":" + d.Name;
                 _warned.TryGetValue(id, out int level);
-                int lvl = d.Percent <= s.BattWarnLow ? 2 : d.Percent <= s.BattWarnAt ? 1 : 0;
-                if (lvl == 0 && d.Percent > s.BattWarnAt + 5) { _warned[id] = 0; continue; }
+                int lvl = pct <= s.BattWarnLow ? 2 : pct <= s.BattWarnAt ? 1 : 0;
+                if (lvl == 0 && pct > s.BattWarnAt + 5) { _warned[id] = 0; continue; }
                 if (lvl <= level) continue;
                 _warned[id] = lvl;
-                string title = string.Format(Loc.T("batt.low.title"), KindName(d.Kind), d.Percent);
-                string text = (string.IsNullOrEmpty(d.Name) ? "" : d.Name + " — ") + Loc.T(lvl == 2 ? "batt.low.crit" : "batt.low.text");
-                Shell.Island?.Notify(title, text, "pack://application:,,,/Assets/MizuEngine_logo_128.png", () => Shell.OpenApp?.Invoke());
-                if (s.BattWarnSound) ChatSounds.Preview("chime", null);
+                Warn(name, glyph, pct, lvl == 2);
             }
+        }
+
+        static void Warn(string name, string glyph, int pct, bool critical)
+        {
+            var s = _s;
+            var island = Shell.Island;
+            if (island == null || !s.IslandOn) return;   // как и раньше: предупреждение живёт в Dynamic Island
+            island.LowBattery(name, glyph, pct, critical);
+            if (s.BattWarnSound) ChatSounds.Preview("chime", null);
         }
 
         /// <summary>Проверка предупреждения из настроек («Показать пример»).</summary>
@@ -117,11 +127,8 @@ namespace MizuEngine
         {
             var s = _s;
             if (s == null) return;
-            var d = Visible(s).FirstOrDefault();
-            string title = string.Format(Loc.T("batt.low.title"), KindName(d?.Kind ?? Kind.Mouse), s.BattWarnAt);
-            Shell.Island?.Notify(title, (d == null || string.IsNullOrEmpty(d.Name) ? "" : d.Name + " — ") + Loc.T("batt.low.text"),
-                "pack://application:,,,/Assets/MizuEngine_logo_128.png", () => Shell.OpenApp?.Invoke());
-            if (s.BattWarnSound) ChatSounds.Preview("chime", null);
+            var d = _current.FirstOrDefault(x => x.Percent >= 0);
+            Warn(d == null ? "AirPods Pro" : string.IsNullOrEmpty(d.Name) ? KindName(d.Kind) : d.Name, Glyph(d?.Kind ?? Kind.Headphones), s.BattWarnAt, false);
         }
 
         // ================== поиск устройств ==================

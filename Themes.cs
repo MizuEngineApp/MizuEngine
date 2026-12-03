@@ -88,7 +88,7 @@ namespace MizuEngine
             if (name == "video" && !System.IO.File.Exists(VideoFile)) name = "blue";
             if (name != "custom" && !IsPlusTheme(name) && Array.IndexOf(All, name) < 0) name = "blue";
             Current = name;
-            bool acrylic = name == "glass" && Win11 && !SafeMode;
+            bool acrylic = name == "glass" && Win11 && !SafeMode && Quality.Blur;   // на слабых ПК размытие выключено (Настройки → Производительность)
             var r = Application.Current.Resources;
 
             if (name == "custom")

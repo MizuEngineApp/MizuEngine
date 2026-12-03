@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -18,7 +18,8 @@ namespace MizuEngine
             (104, 'W', "hk.wallpaper"), (105, 'G', "hk.widgets"), (106, 'O', "hk.open"),
             (107, 'M', "hk.muzule"),  // быстрое окно Muzule (только Mizu Plus; можно выключить во вкладке Muzule)
             (108, ' ', "hk.spotlight"),   // Spotlight: Ctrl+Alt+Space (Ctrl+Space — переключение раскладки, его не трогаем)
-            (109, 'L', "hk.launchpad")    // Launchpad
+            (109, 'L', "hk.launchpad"),   // Launchpad
+            (110, 'T', "hk.timer")        // 0.12: таймер в Dynamic Island (можно выключить во вкладке «Dynamic Island»)
         };
 
         /// <summary>Что-то поменяли не из окна (например, агент Muzule) — открытое окно обновит свои переключатели.</summary>
@@ -39,7 +40,7 @@ namespace MizuEngine
             _window = new HwndSource(new HwndSourceParameters("MizuEngine hotkeys") { ParentWindow = new IntPtr(-3) });   // окно только для сообщений
             _window.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
             {
-                if (msg == 0x0312 && w.ToInt32() >= 101 && w.ToInt32() <= 109) { handled = true; Fire(w.ToInt32()); }   // WM_HOTKEY
+                if (msg == 0x0312 && w.ToInt32() >= 101 && w.ToInt32() <= 110) { handled = true; Fire(w.ToInt32()); }   // WM_HOTKEY
                 return IntPtr.Zero;
             });
             Apply();
@@ -56,6 +57,7 @@ namespace MizuEngine
                     if (k.id == 107 && !_s.MuzuleSpotlight) continue;   // быстрый Muzule выключен — Ctrl+Alt+M свободна для других программ
                     if (k.id == 108 && !_s.SpotlightOn) continue;
                     if (k.id == 109 && !_s.LaunchpadOn) continue;
+                    if (k.id == 110 && (!_s.TimerHotkey || !_s.IslandOn)) continue;
                     RegisterHotKey(_window.Handle, k.id, 0x1 | 0x2 | 0x4000, k.key);   // Alt+Ctrl, без автоповтора
                 }
                 _registered = true;
@@ -113,6 +115,10 @@ namespace MizuEngine
                     return;
                 case 109:
                     Launchpad.Toggle();
+                    return;
+                case 110:
+                    // Идёт таймер — клавиша его останавливает; нет — открывает выбор минут в островке
+                    if (Shell.Island?.TimerRunning == true) Shell.Island.StopTimer(); else Shell.Island?.Timer(0);
                     return;
             }
             Toggled?.Invoke();

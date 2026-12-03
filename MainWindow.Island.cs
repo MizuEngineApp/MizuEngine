@@ -32,6 +32,16 @@ namespace MizuEngine
             BattWarnAtSlider.Value = _s.BattWarnAt;
             BattWarnLowSlider.Value = _s.BattWarnLow;
             UpdateWarnLabels();
+            IslandHudSwitch.IsChecked = _s.IslandHud;
+            IslandHideOsdSwitch.IsChecked = _s.IslandHideOsd;
+            IslandDevicesSwitch.IsChecked = _s.IslandDevices;
+            IslandShotsSwitch.IsChecked = _s.IslandShots;
+            IslandShotsSaveSwitch.IsChecked = _s.IslandShotsSave;
+            TimerMenuSwitch.IsChecked = _s.TimerMenu;
+            TimerWheelSwitch.IsChecked = _s.TimerWheel;
+            TimerHotkeySwitch.IsChecked = _s.TimerHotkey;
+            TimerSoundSwitch.IsChecked = _s.TimerSound;
+            UpdateIslandExtraEnabled();
             IslandLayerTop.IsChecked = _s.IslandLayer == "top";
             IslandLayerAlways.IsChecked = _s.IslandLayer == "always";
             IslandLayerDesktop.IsChecked = _s.IslandLayer == "desktop";
@@ -43,6 +53,35 @@ namespace MizuEngine
                 Loc.Changed += () => { UpdateIslandLabels(); FillBattList(); UpdateLayerHint(); UpdateWarnLabels(); };
             }
         }
+
+        /// <summary>0.12: громкость, устройства, скриншоты и способы запуска таймера.</summary>
+        void IslandExtra_Click(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            bool hotkeyBefore = _s.TimerHotkey;
+            _s.IslandHud = IslandHudSwitch.IsChecked == true;
+            _s.IslandHideOsd = IslandHideOsdSwitch.IsChecked == true;
+            _s.IslandDevices = IslandDevicesSwitch.IsChecked == true;
+            _s.IslandShots = IslandShotsSwitch.IsChecked == true;
+            _s.IslandShotsSave = IslandShotsSaveSwitch.IsChecked == true;
+            _s.TimerMenu = TimerMenuSwitch.IsChecked == true;
+            _s.TimerWheel = TimerWheelSwitch.IsChecked == true;
+            _s.TimerHotkey = TimerHotkeySwitch.IsChecked == true;
+            _s.TimerSound = TimerSoundSwitch.IsChecked == true;
+            _s.Save();
+            UpdateIslandExtraEnabled();
+            global::MizuEngine.Shell.Island?.Apply();
+            if (hotkeyBefore != _s.TimerHotkey) MizuHotkeys.Reapply();
+        }
+
+        void UpdateIslandExtraEnabled()
+        {
+            IslandHideOsdSwitch.IsEnabled = _s.IslandHud;
+            IslandShotsSaveSwitch.IsEnabled = _s.IslandShots;
+        }
+
+        /// <summary>«Попробовать»: островок открывает выбор минут.</summary>
+        void IslandTimerTry_Click(object sender, RoutedEventArgs e) => global::MizuEngine.Shell.Island?.Timer(0);
 
         void ShowIslandPage()
         {

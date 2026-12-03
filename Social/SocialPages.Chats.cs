@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,12 +29,12 @@ namespace MizuEngine
         const int SlowModeSeconds = 5;
 
         /// <summary>Своё сообщение, которое уже показано в ленте, но сервер его ещё не подтвердил (часики).</summary>
-        sealed class Pending { public string Body; public FrameworkElement Bubble; public TextBlock Status; public Panel Feed; }
+        sealed class Pending { public string Body; public FrameworkElement Bubble; public Ticks Status; public Panel Feed; public MsgView View; }
         readonly List<Pending> _pending = new List<Pending>();
         bool _historyLoaded;                              // первая загрузка переписки уже была (её не анимируем)
         const string IconClock = "\uE823", IconCheck = "\uE73E";
         // Мои личные сообщения, которые собеседник ещё не прочитал: номер → первая галочка (вторая лежит в её Tag)
-        readonly Dictionary<long, TextBlock> _unreadTicks = new Dictionary<long, TextBlock>();
+        readonly Dictionary<long, Ticks> _unreadTicks = new Dictionary<long, Ticks>();
 
         bool IsStaff => SocialApi.MyProfile?.CanPost == true;
 
@@ -225,6 +226,7 @@ namespace MizuEngine
             var friends = friendsTask.Result;
             var unread = unreadTask.Result;
             var groups = groupsTask.Result;
+            _chatGroups = groups;
             _requestIds = requestsTask.Result ?? Inbox.Requests;
             _friendIds = new HashSet<string>(friends.Select(f => f.Id));
             var others = await SocialApi.OtherChatPartners(_friendIds);
@@ -505,8 +507,9 @@ namespace MizuEngine
         /// </summary>
         FrameworkElement ChatRow(Profile p, string subtitle, string key, int unread, Action open)
         {
-            const double R = 20;
-            var root = new Grid { Margin = new Thickness(0, 0, 0, 8), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            // 0.12: строки компактнее (были слишком «толстыми»): аватарка 40 вместо 50, отступы и шрифт чуть меньше, длина та же
+            const double R = 16, Av = 40;
+            var root = new Grid { Margin = new Thickness(0, 0, 0, 6), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             root.Tag = ((p.Nickname ?? "") + " " + (p.Handle ?? "")).ToLowerInvariant();   // для поиска
 
             var baseBg = new Border { CornerRadius = new CornerRadius(R), BorderThickness = new Thickness(1) };
@@ -533,22 +536,22 @@ namespace MizuEngine
             hover.SetResourceReference(Border.BackgroundProperty, "HoverBg");
             root.Children.Add(hover);
 
-            var grid = new Grid { Margin = new Thickness(12, 10, 10, 10) };
+            var grid = new Grid { Margin = new Thickness(10, 7, 8, 7) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition());
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bool person = p.Id != null && !p.Id.StartsWith("group:") && !p.Bot;
-            grid.Children.Add(person ? Online.WithDot(UI.Avatar(p, 50), p.Id, 50) : UI.Avatar(p, 50));
+            grid.Children.Add(person ? Online.WithDot(UI.Avatar(p, Av), p.Id, Av) : UI.Avatar(p, Av));
 
-            var name = NameWithBadges(UI.T(p.Nickname, 15.5, true), HorizontalAlignment.Left,
-                p.Verified ? Pad(UI.Badge(17, p.Badge), 6) : null, p.IsPlus ? UI.PlusAfter(17) : null);
-            var info = new StackPanel { Margin = new Thickness(13, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            var name = NameWithBadges(UI.T(p.Nickname, 14.5, true), HorizontalAlignment.Left,
+                p.Verified ? Pad(UI.Badge(15, p.Badge), 5) : null, p.IsPlus ? UI.PlusAfter(15) : null);
+            var info = new StackPanel { Margin = new Thickness(11, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(name);
             if (!string.IsNullOrEmpty(subtitle))
             {
-                var sub = UI.T(subtitle, 13, sub: true);
+                var sub = UI.T(subtitle, 12, sub: true);
                 sub.TextTrimming = TextTrimming.CharacterEllipsis;
-                sub.Margin = new Thickness(0, 2, 0, 0);
+                sub.Margin = new Thickness(0, 1, 0, 0);
                 info.Children.Add(sub);
             }
             Grid.SetColumn(info, 1);
@@ -559,8 +562,12 @@ namespace MizuEngine
             Grid.SetColumn(right, 2);
             grid.Children.Add(right);
             var dot = UnreadDot(unread);
-            right.Children.Add(dot);
-            var more = RoundIcon("", 30, null, iconSize: 13);
+            // 0.12: тебя упомянули в группе — значок «@» рядом с точкой
+            FrameworkElement at = null;
+            if (key != null && key.StartsWith("g:") && long.TryParse(key.Substring(2), out long mg) && Inbox.GroupMentioned(mg))
+                at = MentionBadge();
+            right.Children.Add(at == null ? dot : UI.Row(at, dot));
+            var more = RoundIcon("", 26, null, iconSize: 12);
             more.Opacity = 0;
             more.IsHitTestVisible = false;
             more.ToolTip = Loc.T("chats.more");
@@ -575,6 +582,7 @@ namespace MizuEngine
                 Anim.To(more, UIElement.OpacityProperty, showMore ? 1 : 0, Motion.Ms(showMore ? 180 : 260));
                 more.IsHitTestVisible = showMore;
                 if (unread > 0) Anim.To(dot, UIElement.OpacityProperty, showMore ? 0 : 1, Motion.Ms(200));
+                if (at != null) Anim.To(at, UIElement.OpacityProperty, showMore ? 0 : 1, Motion.Ms(200));
             }
             root.MouseEnter += (s, e) => { Anim.To(hover, UIElement.OpacityProperty, selected ? 0.4 : 1, 160); Paint(); };
             root.MouseLeave += (s, e) => { Anim.To(hover, UIElement.OpacityProperty, 0, 320); Paint(); };
@@ -609,19 +617,25 @@ namespace MizuEngine
         }
 
         /// <summary>Выпадающее меню в стиле приложения (стекло в цветах темы) со значками; красные — опасные действия.</summary>
-        static void ShowMenu(FrameworkElement anchor, params (string key, string glyph, Action act)[] items)
+        static void ShowMenu(FrameworkElement anchor, params (string key, string glyph, Action act)[] items) => ShowMenuCore(anchor, false, items);
+
+        /// <summary>0.12: меню там, где мышь (правый клик по сообщению).</summary>
+        static void ShowMenuAtMouse(FrameworkElement anchor, params (string key, string glyph, Action act)[] items) => ShowMenuCore(anchor, true, items);
+
+        static void ShowMenuCore(FrameworkElement anchor, bool atMouse, (string key, string glyph, Action act)[] items)
         {
             var popup = new System.Windows.Controls.Primitives.Popup
             {
-                PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+                PlacementTarget = anchor,
+                Placement = atMouse ? System.Windows.Controls.Primitives.PlacementMode.MousePoint : System.Windows.Controls.Primitives.PlacementMode.Bottom,
                 StaysOpen = false, AllowsTransparency = true, PopupAnimation = System.Windows.Controls.Primitives.PopupAnimation.Fade,
-                VerticalOffset = 2, HorizontalOffset = -12
+                VerticalOffset = atMouse ? -6 : 2, HorizontalOffset = -12
             };
             var list = new StackPanel { Margin = new Thickness(6) };
             foreach (var (key, glyph, act) in items)
             {
                 var a = act;
-                bool danger = key == "groups.leave" || key == "groups.delete";
+                bool danger = key == "groups.leave" || key == "groups.delete" || key == "chats.delete";
                 var row = new Grid { Background = Brushes.Transparent, Cursor = Cursors.Hand, MinHeight = 38 };
                 var hover = new Border { CornerRadius = new CornerRadius(10), Opacity = 0 };
                 hover.SetResourceReference(Border.BackgroundProperty, "HoverBg");
@@ -662,8 +676,11 @@ namespace MizuEngine
         readonly Dictionary<long, ContentControl> _groupRows = new Dictionary<long, ContentControl>();
 
         /// <summary>Строка группы слева: аватарка, название, галочка и @юз — как в шапке открытой группы.</summary>
-        FrameworkElement GroupRow(Group g) =>
-            ChatRow(g.Look(), string.IsNullOrEmpty(g.Handle) ? Loc.T("groups.subtitle") : "@" + g.Handle, "g:" + g.Id, Inbox.GroupUnread(g.Id), () => OpenGroup(g));
+        FrameworkElement GroupRow(Group g)
+        {
+            _groupDotState[g.Id] = (Inbox.GroupUnread(g.Id) > 0, Inbox.GroupMentioned(g.Id));
+            return ChatRow(g.Look(), string.IsNullOrEmpty(g.Handle) ? Loc.T("groups.subtitle") : "@" + g.Handle, "g:" + g.Id, Inbox.GroupUnread(g.Id), () => OpenGroup(g));
+        }
 
         /// <summary>Перерисовать строку группы в списке слева (после смены аватарки или галочки).</summary>
         void RefreshGroupRow(Group g)
@@ -672,6 +689,15 @@ namespace MizuEngine
         }
 
         /// <summary>Непрочитанные: синяя точка со свечением, как на макете (число — в подсказке).</summary>
+        /// <summary>0.12: «@» — в группе тебя упомянули.</summary>
+        static FrameworkElement MentionBadge()
+        {
+            var b = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 0, 4, 0), ToolTip = Loc.T("chats.mentioned") };
+            b.SetResourceReference(Border.BackgroundProperty, "Accent");
+            b.Child = new TextBlock { Text = "@", Foreground = Brushes.White, FontWeight = FontWeights.Bold, FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -1, 0, 0) };
+            return b;
+        }
+
         static FrameworkElement UnreadDot(int n)
         {
             var g = new Grid { Width = 20, Height = 20, Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed, IsHitTestVisible = n > 0 };
@@ -783,6 +809,7 @@ namespace MizuEngine
 
         void OpenChat(Profile friend)
         {
+            _groupOwner = false;
             _chatWith = friend.Id;
             _groupOpen = 0;
             _lastMessageId = 0;
@@ -827,13 +854,15 @@ namespace MizuEngine
                 };
                 // Тема чата: фон и цвет сообщений видят оба
                 if (canWrite) items.Add(("theme.title", "\uE790", () => ShowThemePicker(_theme, t => SocialApi.SetChatTheme(friend.Id, t), () => OpenChat(friend))));
+                items.Add(("chats.find", "\uE721", () => ToggleSearch(true)));
                 items.Add((muted ? "chats.notify_on" : "chats.notify_off", muted ? "\uEA8F" : "\uE7ED", () => { Inbox.SetMuted(key, !muted); _toast(Loc.T(muted ? "chats.notify_on.done" : "chats.notify_off.done")); RefreshInfo(); }));
                 ShowMenu(head.More, items.ToArray());
             };
             head.Who.MouseLeftButtonUp += (s, e) => HeadClick(friend, head.Avatar);
+            _head = head;
 
             _themeSource = () => SocialApi.GetChatTheme(friend.Id);
-            BuildChatView(head.Root, canWrite, async text => await SocialApi.SendText(friend.Id, text), friend, footer);
+            BuildChatView(head.Root, canWrite, async (text, payload) => await SocialApi.SendText(friend.Id, text, payload), friend, footer);
             _ = ReloadTheme(true);
             SelectRow("u:" + friend.Id);
             ShowPersonInfo(friend, canWrite);
@@ -926,11 +955,14 @@ namespace MizuEngine
                     ("groups.invite", "\uE8FA", () => ShowInvite(g))
                 };
                 if (owner || admin) items.Add(("groups.settings", "\uE713", () => ShowGroupSettings(g)));
+                items.Add(("chats.find", "\uE721", () => ToggleSearch(true)));
                 items.Add((owner ? "groups.delete" : "groups.leave", owner ? "\uE74D" : "\uE7E8", () => _ = LeaveOrDelete(g)));
                 items.Add((muted ? "chats.notify_on" : "chats.notify_off", muted ? "\uEA8F" : "\uE7ED", () => { Inbox.SetMuted(key, !muted); _toast(Loc.T(muted ? "chats.notify_on.done" : "chats.notify_off.done")); RefreshInfo(); }));
                 ShowMenu(head.More, items.ToArray());
             };
             head.Who.MouseLeftButtonUp += (s, e) => { if (_narrow) ShowMembers(g); else ToggleInfo(); };
+            _head = head;
+            _groupOwner = owner;
 
             _ = LoadMembers();
             async Task LoadMembers()
@@ -944,10 +976,10 @@ namespace MizuEngine
 
             long gid = g.Id;
             _themeSource = async () => (await SocialApi.GetGroup(gid))?.Theme;
-            BuildChatView(head.Root, true, async text =>
+            BuildChatView(head.Root, true, async (text, payload) =>
             {
                 if (!IsStaff && DateTime.Now < _cooldownUntil) return Loc.T("err.slow_mode");
-                string err = await SocialApi.SendGroupText(g.Id, text);
+                string err = await SocialApi.SendGroupText(g.Id, text, payload);
                 if (err == null && !IsStaff) _cooldownUntil = DateTime.Now.AddSeconds(SlowModeSeconds);
                 return err;
             }, null);
@@ -959,7 +991,7 @@ namespace MizuEngine
         // ================== общее окно переписки ==================
 
         /// <summary>Шапка, лента сообщений и поле ввода. send возвращает текст ошибки или null. friend — для личного чата (кнопка «Сборка»).</summary>
-        void BuildChatView(FrameworkElement head, bool canWrite, Func<string, Task<string>> send, Profile friend, UIElement footer = null)
+        void BuildChatView(FrameworkElement head, bool canWrite, Func<string, JsonObject, Task<string>> send, Profile friend, UIElement footer = null)
         {
             var dock = new DockPanel();
             head.Margin = new Thickness(20, 16, 16, 14);
@@ -970,6 +1002,14 @@ namespace MizuEngine
             divider.SetResourceReference(Border.BackgroundProperty, "Divider");
             DockPanel.SetDock(divider, Dock.Top);
             dock.Children.Add(divider);
+            ResetChat12(friend);
+            // 0.12: закреплённое сообщение и поиск по чату — полосы под шапкой
+            var pinBar = BuildPinBar();
+            DockPanel.SetDock(pinBar, Dock.Top);
+            dock.Children.Add(pinBar);
+            var searchBar = BuildSearchBar();
+            DockPanel.SetDock(searchBar, Dock.Top);
+            dock.Children.Add(searchBar);
 
             var me = SocialApi.MyProfile;
             bool muted = canWrite && me?.Muted == true;
@@ -1003,8 +1043,13 @@ namespace MizuEngine
                     presetBtn.ToolTip = Loc.T("chats.send_preset");
                     input.Children.Add(presetBtn);
                 }
-                DockPanel.SetDock(input, Dock.Bottom);
-                dock.Children.Add(input);
+                // 0.12: над полем — полоса «Ответ …» / «Редактирование»
+                var bottom = new StackPanel();
+                bottom.Children.Add(BuildComposeBar());
+                bottom.Children.Add(input);
+                DockPanel.SetDock(bottom, Dock.Bottom);
+                dock.Children.Add(bottom);
+                box.TextChanged += (s, e) => { if (box.Text.Length > 0 && _composeMode != "edit") _typingUntil = DateTime.Now.AddSeconds(4); };
 
                 // Медленный режим: на кнопке обратный отсчёт до следующего сообщения
                 var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
@@ -1021,12 +1066,24 @@ namespace MizuEngine
                 {
                     string text = box.Text.Trim();
                     if (text.Length == 0 || !sendBtn.IsEnabled) return;
+                    // 0.12: правка своего сообщения
+                    if (_composeMode == "edit" && _composeView != null)
+                    {
+                        var ev = _composeView;
+                        CloseCompose();
+                        box.Text = "";
+                        await DoEdit(ev, text);
+                        return;
+                    }
                     if (_groupOpen > 0 && !IsStaff && DateTime.Now < _cooldownUntil) { _toast(Loc.T("err.slow_mode")); return; }
+                    var payload = _composeMode == "reply" ? ReplyPayload(_composeView) : null;
+                    CloseCompose();
                     box.Text = "";
+                    _typingUntil = default;
                     // Сообщение сразу вылетает в ленту с часиками, не дожидаясь сервера — как в Telegram
-                    var pending = AddPending(text, _groupOpen > 0);
+                    var pending = AddPending(text, _groupOpen > 0, payload);
                     ChatSounds.PlayOut();
-                    string err = await send(text);
+                    string err = await send(text, payload);
                     if (err != null)
                     {
                         RemovePending(pending);
@@ -1038,6 +1095,7 @@ namespace MizuEngine
                 }
                 sendBtn.Click += async (s, e) => await DoSend();
                 box.KeyDown += async (s, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; await DoSend(); } };
+                box.PreviewKeyDown += (s, e) => ComposeKeys(box, e);
                 if (_groupOpen > 0 && !IsStaff && DateTime.Now < _cooldownUntil) tick.Start();
             }
             else if (!muted && footer != null)
@@ -1061,7 +1119,19 @@ namespace MizuEngine
             _pending.Clear();
             _historyLoaded = false;
             _unreadTicks.Clear();
-            dock.Children.Add(_messagesScroll);
+            var feedHost = new Grid();
+            feedHost.RowDefinitions.Add(new RowDefinition());
+            feedHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            feedHost.Children.Add(_messagesScroll);
+            var typingRow = BuildTypingBubble();
+            Grid.SetRow(typingRow, 1);
+            feedHost.Children.Add(typingRow);
+            dock.Children.Add(feedHost);
+            dock.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; ToggleSearch(true); }
+                else if (e.Key == Key.Escape && (_composeMode != null || _searchOn)) { e.Handled = true; if (_composeMode != null) CloseCompose(); else ToggleSearch(false); }
+            };
 
             // Под перепиской — слой фона темы (со скруглением, как у карточки)
             _chatRoot = new Grid();
@@ -1108,7 +1178,7 @@ namespace MizuEngine
             bool first = !_historyLoaded;
             _historyLoaded = true;
             if (++_themePoll % 6 == 0) _ = ReloadTheme(false);
-            if (list.Count == 0) { await CheckRead(friendId, groupId, messages); return; }
+            if (list.Count == 0) { await CheckRead(friendId, groupId, messages); await SyncChat(friendId, groupId, messages); return; }
             bool incoming = false;
             bool atBottom = _messagesScroll.VerticalOffset >= _messagesScroll.ScrollableHeight - 30;
             foreach (var m in list)
@@ -1123,15 +1193,18 @@ namespace MizuEngine
                     if (p != null)
                     {
                         _pending.Remove(p);
-                        MarkSent(p.Status);
-                        if (m.Read) MarkRead(p.Status, true); else _unreadTicks[m.Id] = p.Status;
+                        p.Status?.Sent();
+                        if (m.Read) p.Status?.Read(true); else if (p.Status != null) _unreadTicks[m.Id] = p.Status;
+                        if (p.View != null) { p.View.M.Id = m.Id; p.View.M.Created = m.Created; _views[m.Id] = p.View; }
                         continue;
                     }
                 }
                 if (m.Sender != Supa.Me) incoming = true;
 
+                var view = MakeView(m, groupId > 0);
+                if (view == null) continue;                 // удалено у всех
                 DayMark(messages, m.Created, !first);
-                var b = Bubble(m, groupId > 0);
+                var b = view.Root;
                 if (first)
                 {
                     // История при открытии чата просто мягко проявляется
@@ -1148,6 +1221,7 @@ namespace MizuEngine
             }
             if (incoming && !first && AppActive && !Inbox.IsMuted(groupId > 0 ? "g:" + groupId : "u:" + friendId)) ChatSounds.PlayIn();   // новое сообщение от собеседника — звук (окно не в фокусе — звук даст уведомление)
             await CheckRead(friendId, groupId, messages);
+            await SyncChat(friendId, groupId, messages);
             if (first)
                 _messagesScroll.Dispatcher.BeginInvoke(new Action(() => _messagesScroll.ScrollToEnd()), DispatcherPriority.Background);
         }
@@ -1161,17 +1235,18 @@ namespace MizuEngine
             if (upTo == 0 || friendId != _chatWith || groupId != _groupOpen || feed != _messages) return;
             foreach (var id in _unreadTicks.Keys.Where(id => id <= upTo).ToList())
             {
-                MarkRead(_unreadTicks[id], true);
+                _unreadTicks[id].Read(true);
                 _unreadTicks.Remove(id);
             }
         }
 
-        Pending AddPending(string text, bool inGroup)
+        Pending AddPending(string text, bool inGroup, JsonObject payload = null)
         {
-            var m = new ChatMessage { Sender = Supa.Me, Kind = "text", Body = text, Created = DateTime.Now };
+            var m = new ChatMessage { Sender = Supa.Me, Kind = "text", Body = text, Created = DateTime.Now, Payload = payload?.DeepClone() };
             DayMark(_messages, m.Created, true);
-            var b = Bubble(m, inGroup, pending: true);
-            var p = new Pending { Body = text, Bubble = b, Status = (TextBlock)b.Tag, Feed = _messages };
+            var view = MakeView(m, inGroup, pending: true);
+            var b = view.Root;
+            var p = new Pending { Body = text, Bubble = b, Status = view.Ticks, Feed = _messages, View = view };
             _pending.Add(p);
             Append(b, fly: true, mine: true);
             return p;
@@ -1183,33 +1258,6 @@ namespace MizuEngine
             Anim.To(p.Bubble, UIElement.OpacityProperty, 0, Motion.Ms(250), done: () => p.Feed.Children.Remove(p.Bubble));
         }
 
-        /// <summary>Прочитано: появляется вторая галочка, обе становятся синими.</summary>
-        static void MarkRead(TextBlock first, bool animate)
-        {
-            if (first == null || first.Tag is not TextBlock second) return;
-            // Цвет зависит от цвета пузыря, а его можно узнать, только когда сообщение уже в ленте
-            void Paint()
-            {
-                var blue = new SolidColorBrush(ReadTickColor(first));
-                blue.Freeze();
-                first.Foreground = blue;
-                second.Foreground = blue;
-            }
-            if (first.IsLoaded) Paint();
-            else
-            {
-                RoutedEventHandler once = null;
-                once = (s, e) => { first.Loaded -= once; Paint(); };
-                first.Loaded += once;
-            }
-            first.Opacity = 1;
-            if (!animate || Motion.Off) { second.Opacity = 1; return; }
-            var move = new TranslateTransform(-4, 0);
-            second.RenderTransform = move;
-            Anim.To(second, UIElement.OpacityProperty, 1, Motion.Ms(260), from: 0);
-            Anim.To(move, TranslateTransform.XProperty, 0, Motion.Ms(320), ease: Anim.Spring);
-        }
-
         /// <summary>Синий цвет галочек, заметный на пузыре любого цвета (на синем пузыре — светло-голубой).</summary>
         static Color ReadTickColor(FrameworkElement on)
         {
@@ -1217,13 +1265,6 @@ namespace MizuEngine
             if (UI.IsLight(bg)) return Color.FromRgb(0x1A, 0x8C, 0xFF);
             if (bg.B > bg.R + 40 && bg.B >= bg.G) return Color.FromRgb(0xA8, 0xED, 0xFF);
             return Color.FromRgb(0x4F, 0xC3, 0xF7);
-        }
-
-        static void MarkSent(TextBlock status)
-        {
-            if (status == null) return;
-            status.Text = IconCheck;
-            Anim.To(status, UIElement.OpacityProperty, 0.85, Motion.Ms(300), from: 0.2);
         }
 
         /// <summary>
@@ -1269,124 +1310,6 @@ namespace MizuEngine
             Anim.To(scale, ScaleTransform.ScaleXProperty, 1, Motion.Ms(520), ease: Anim.Spring);
             Anim.To(scale, ScaleTransform.ScaleYProperty, 1, Motion.Ms(520), ease: Anim.Spring);
             Anim.To(bubble, UIElement.OpacityProperty, 1, Motion.Ms(200), from: 0);
-        }
-
-        FrameworkElement Bubble(ChatMessage m, bool inGroup, bool pending = false)
-        {
-            bool mine = m.Sender == Supa.Me;
-            if (m.Kind == "group_invite") return InviteCard(m);
-            if (m.Kind == "group_added") return AddedCard(m);
-
-            // 0.11.6: пузыри как на макете — свои с бликом и светлой кромкой, чужие — стекло с кромкой
-            var corners = mine ? new CornerRadius(20, 20, 6, 20) : new CornerRadius(20, 20, 20, 6);
-            var b = new Border
-            {
-                CornerRadius = corners, BorderThickness = new Thickness(1),
-                Margin = new Thickness(mine ? 80 : 0, 4, mine ? 0 : 80, 4),
-                HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left, MaxWidth = 460
-            };
-            b.SetResourceReference(Border.BackgroundProperty, mine ? "ChatMine" : "ChatOther");
-            if (mine) b.BorderBrush = new SolidColorBrush(Color.FromArgb(0x48, 255, 255, 255));
-            else b.SetResourceReference(Border.BorderBrushProperty, "CardRim");
-
-            var sp = new StackPanel();
-            if (inGroup && !mine)
-            {
-                // В группе над чужим сообщением — кто написал. Ник подгружается, даже если человека уже нет в группе.
-                // Клик по нику — профиль.
-                var author = UI.Accent(_groupPeople.TryGetValue(m.Sender ?? "", out var who) ? who.Nickname : " ", 12, true);
-                author.Margin = new Thickness(0, 0, 0, 2);
-                author.Cursor = Cursors.Hand;
-                author.HorizontalAlignment = HorizontalAlignment.Left;
-                string senderId = m.Sender;
-                author.MouseLeftButtonUp += (s, e) => { e.Handled = true; OpenSender(senderId, null); };
-                if (who == null) AwaitAuthor(senderId, p => author.Text = p.Nickname);
-                sp.Children.Add(author);
-            }
-            if (m.Kind == "preset")
-            {
-                var icon = new TextBlock { Text = "", FontFamily = (FontFamily)UI.Owner.FindResource("Icons"), FontSize = 16, VerticalAlignment = VerticalAlignment.Center };
-                icon.SetResourceReference(TextBlock.ForegroundProperty, mine ? "ChatMineText" : "Accent");
-                var name = new TextBlock { Text = m.Body, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-                name.SetResourceReference(TextBlock.ForegroundProperty, mine ? "ChatMineText" : "Text");
-                sp.Children.Add(UI.Row(icon, Pad(name, 8)));
-                var sub = new TextBlock { Text = Loc.T("chats.preset"), FontSize = 12, Opacity = mine ? 0.75 : 1, Margin = new Thickness(0, 2, 0, 0) };
-                sub.SetResourceReference(TextBlock.ForegroundProperty, mine ? "ChatMineText" : "SubText");
-                sp.Children.Add(sub);
-                if (!mine)
-                {
-                    string url = (string)m.Payload?["url"];
-                    var install = UI.Primary("chats.install", null);
-                    install.Margin = new Thickness(0, 10, 0, 2);
-                    install.Click += async (s, e) => await InstallShared(url, install);
-                    sp.Children.Add(install);
-                }
-            }
-            else
-            {
-                var t = new TextBlock { Text = m.Body, TextWrapping = TextWrapping.Wrap, FontSize = 14 };
-                t.SetResourceReference(TextBlock.ForegroundProperty, mine ? "ChatMineText" : "Text");
-                sp.Children.Add(t);
-            }
-            var time = new TextBlock { Text = m.Created.ToString("HH:mm"), FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 };
-            time.SetResourceReference(TextBlock.ForegroundProperty, mine ? "ChatMineText" : "SubText");
-            var timeRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 3, 0, 0) };
-            timeRow.Children.Add(time);
-            if (mine)
-            {
-                // Часики — отправляется, одна галочка — доставлено, две — прочитано (в группе — хоть одним участником)
-                var icons = (FontFamily)UI.Owner.FindResource("Icons");
-                var status = new TextBlock
-                {
-                    Text = pending ? IconClock : IconCheck, FontFamily = icons, FontSize = 10.5,
-                    Opacity = pending ? 0.6 : 0.85, VerticalAlignment = VerticalAlignment.Center
-                };
-                var second = new TextBlock { Text = IconCheck, FontFamily = icons, FontSize = 10.5, Opacity = 0, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-                status.SetResourceReference(TextBlock.ForegroundProperty, "ChatMineText");
-                second.SetResourceReference(TextBlock.ForegroundProperty, "ChatMineText");
-                status.Tag = second;
-                // Место под вторую галочку занято сразу, чтобы время не прыгало, когда она появится
-                var ticks = new Grid { Margin = new Thickness(5, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-                ticks.Children.Add(status);
-                ticks.Children.Add(second);
-                timeRow.Children.Add(ticks);
-                b.Tag = status;
-                if (!pending && m.Kind != "group_invite" && m.Kind != "group_added")
-                {
-                    if (m.Read) MarkRead(status, false);
-                    else if (m.Id > 0) _unreadTicks[m.Id] = status;
-                }
-            }
-            sp.Children.Add(timeRow);
-            sp.Margin = new Thickness(15, 10, 14, 8);
-            var layers = new Grid();
-            if (mine)
-                layers.Children.Add(new Border
-                {
-                    CornerRadius = corners, IsHitTestVisible = false,
-                    Background = new LinearGradientBrush(new GradientStopCollection
-                    {
-                        new GradientStop(Color.FromArgb(0x40, 255, 255, 255), 0),
-                        new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 0.6),
-                        new GradientStop(Color.FromArgb(0x22, 0, 0, 0x30), 1)
-                    }, new Point(0, 0), new Point(1, 1))
-                });
-            layers.Children.Add(sp);
-            b.Child = layers;
-            if (!inGroup || mine) return b;
-
-            // Чужое сообщение в группе — аватарка слева, как в Telegram. Клик — профиль.
-            var avHost = new Border { Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 8, 4), Cursor = Cursors.Hand };
-            string sid = m.Sender;
-            void SetAvatar(Profile p) => avHost.Child = UI.Avatar(p, 30);
-            if (_groupPeople.TryGetValue(sid ?? "", out var known)) SetAvatar(known);
-            else { SetAvatar(new Profile { Nickname = " " }); AwaitAuthor(sid, SetAvatar); }
-            avHost.MouseLeftButtonUp += (s, e) => { e.Handled = true; OpenSender(sid, avHost); };
-            b.Margin = new Thickness(0, 3, 80, 3);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
-            row.Children.Add(avHost);
-            row.Children.Add(b);
-            return row;
         }
 
         // ================== авторы сообщений в группах ==================

@@ -82,9 +82,9 @@ namespace MizuEngine
             };
             IsVisibleChanged += (o, e) => { if (IsVisible) PlayOpen(); };
             Loaded += (o, e) => MoveHighlight(NavHome, false);
-            Activated += (o, e) => SetHeroFloat(_currentPage == PageHome);
-            Deactivated += (o, e) => SetHeroFloat(false);
-            StateChanged += (o, e) => SetHeroFloat(_currentPage == PageHome);
+            Activated += (o, e) => { SetHeroFloat(_currentPage == PageHome); SetBrandLive(true); };
+            Deactivated += (o, e) => { SetHeroFloat(false); SetBrandLive(false); };
+            StateChanged += (o, e) => { SetHeroFloat(_currentPage == PageHome); SetBrandLive(IsActive); };
             NavList.SizeChanged += (o, e) => MoveHighlight(CheckedNav(), false);   // язык поменялся — пункты могли сменить высоту
             Loc.Changed += UpdateWeCount;
             Loc.Changed += UpdateCardMask;
@@ -139,6 +139,16 @@ namespace MizuEngine
                 _avatarTimer.Start();
             };
             _loading = false;
+
+            // 0.12: обучение — новичкам (после выбора темы) и один раз всем, кто обновился до 0.12
+            if (_s.FirstRunDone && !_s.TourDone)
+                Loaded += (o, e) =>
+                {
+                    var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+                    t.Tick += (s2, e2) => { t.Stop(); if (IsVisible && !_s.TourDone) ShowTour(); };
+                    t.Start();
+                };
+            RefreshFirstSteps();
 
             if (!_s.FirstRunDone)
             {
@@ -214,6 +224,19 @@ namespace MizuEngine
         // ================== надпись «MizuEngine» слева сверху ==================
 
         LinearGradientBrush _brand;
+        System.Windows.Media.Animation.AnimationClock _brandClock;
+
+        /// <summary>
+        /// Перелив надписи — только когда окно активно. Раньше он шёл всегда, и окно в фоне (или под другими окнами)
+        /// перерисовывалось 30 раз в секунду: заметная часть тех 3–4% процессора.
+        /// </summary>
+        void SetBrandLive(bool on)
+        {
+            var c = _brandClock?.Controller;
+            if (c == null) return;
+            on = on && WindowState != WindowState.Minimized;
+            if (on) c.Resume(); else c.Pause();
+        }
 
         /// <summary>Надпись мягко переливается: градиент тонов темы медленно едет по буквам (30 кадров в секунду — почти без нагрузки).</summary>
         void SetupBrand()
@@ -229,7 +252,10 @@ namespace MizuEngine
             BrandText.Foreground = _brand;
             var slide = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromSeconds(4.5)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
             System.Windows.Media.Animation.Timeline.SetDesiredFrameRate(slide, 30);
-            move.BeginAnimation(TranslateTransform.XProperty, slide);
+            // Свой «часовой механизм» анимации — чтобы ставить перелив на паузу, когда окно в фоне (и продолжать с того же места)
+            _brandClock = slide.CreateClock();
+            move.ApplyAnimationClock(TranslateTransform.XProperty, _brandClock);
+            if (!IsActive) _brandClock.Controller?.Pause();
             Themes.Changed += PaintBrand;
             PaintBrand();
         }
@@ -301,6 +327,7 @@ namespace MizuEngine
 
         void ShowPage(FrameworkElement page, int dir)
         {
+            if (page == PageHome && !_tourOpen) RefreshFirstSteps();   // 0.12: галочки «Первых шагов» — по свежим настройкам
             if (page == _currentPage) return;
             var old = _currentPage;
             _currentPage = page;
@@ -559,7 +586,7 @@ namespace MizuEngine
             CrossFade(() => { Themes.Apply(theme, this); UpdateBackdropLayer(); });
 
             if (first)
-                Anim.To(FirstRun, OpacityProperty, 0, 350, done: () => FirstRun.Visibility = Visibility.Collapsed);
+                Anim.To(FirstRun, OpacityProperty, 0, 350, done: () => { FirstRun.Visibility = Visibility.Collapsed; ShowOnboarding(); });   // 0.12: знакомство для новичков
         }
 
         // ================== язык ==================
@@ -587,6 +614,7 @@ namespace MizuEngine
         void LoadSnowControls()
         {
             SnowOn.IsChecked = _s.EffectsOn;
+            NewYearSwitch.IsChecked = _s.NewYearMode;
             OnWindows.IsChecked = _s.SnowOnWindows;
             Ground.IsChecked = _s.GroundDrift;
             Scrape.IsChecked = _s.CursorScrape;
@@ -602,6 +630,16 @@ namespace MizuEngine
         {
             _s.EffectsOn = SnowOn.IsChecked == true;
             SaveSnow();
+        }
+
+        /// <summary>0.12: «Новогодний режим» — снег, гирлянда и сугробы на доке и окнах одной кнопкой.</summary>
+        void NewYear_Click(object sender, RoutedEventArgs e)
+        {
+            _s.NewYearMode = NewYearSwitch.IsChecked == true;
+            if (_s.NewYearMode && !_s.EffectsOn) { _s.EffectsOn = true; SnowOn.IsChecked = true; }
+            SaveSnow();
+            global::MizuEngine.Shell.Run(() => global::MizuEngine.Shell.Dock?.RefreshAll());   // док живёт в потоке оболочки
+            if (_s.NewYearMode) ShowToast(Loc.T("ny.on"));
         }
 
         void Weather_Click(object sender, RoutedEventArgs e)
@@ -652,6 +690,9 @@ namespace MizuEngine
             IslandHideSwitch.IsChecked = _s.IslandHideIdle;
             IslandFlyUp.IsChecked = _s.IslandFly == "up";
             IslandFlyDown.IsChecked = _s.IslandFly != "up";
+            IslandAlignLeft.IsChecked = _s.IslandIconsAlign == "left";
+            IslandAlignCenter.IsChecked = _s.IslandIconsAlign == "center";
+            IslandAlignRight.IsChecked = _s.IslandIconsAlign == "right";
             LoadIslandAndBattery();
             DockSizeSlider.Value = _s.DockSize;
             DockMagSlider.Value = _s.DockMagnify * 100;
@@ -754,6 +795,7 @@ namespace MizuEngine
             _s.IslandNotify = IslandNotifySwitch.IsChecked == true;
             _s.IslandHideIdle = IslandHideSwitch.IsChecked == true;
             _s.IslandFly = IslandFlyDown.IsChecked == true ? "down" : "up";
+            _s.IslandIconsAlign = IslandAlignLeft.IsChecked == true ? "left" : IslandAlignRight.IsChecked == true ? "right" : "center";
             _s.Save();
             global::MizuEngine.Shell.Island?.Apply();   // капсула живёт в своём потоке — Apply сам туда переходит
         }

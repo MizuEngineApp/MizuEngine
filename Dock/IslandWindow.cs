@@ -21,7 +21,7 @@ namespace MizuEngine
     /// прямо в неё (эффект «джинн» вверх), а их значки ждут внутри капсулы.
     /// Окно прозрачное, клики принимает только сама капсула.
     /// </summary>
-    internal sealed class IslandWindow : Window
+    internal sealed partial class IslandWindow : Window
     {
         readonly Settings _s;
         readonly IslandView _view;
@@ -44,7 +44,7 @@ namespace MizuEngine
             _view = new IslandView(s);
             Content = _view;
             _view.ShapeChanged += UpdateRegion;
-            SourceInitialized += (o, e) => { _h = new WindowInteropHelper(this).Handle; UpdateRegion(); };
+            SourceInitialized += (o, e) => { _h = new WindowInteropHelper(this).Handle; UpdateRegion(); InitExtras(); };
             _tick.Tick += (o, e) => OnTick();
             MediaWatcher.Changed += () => _view.SetMedia(MediaWatcher.Current);
         }
@@ -67,6 +67,7 @@ namespace MizuEngine
                 _tick.Stop();
                 if (_shown) { Hide(); _shown = false; }
             }
+            ApplyExtras();   // 0.12: громкость, устройства, клавиши громкости — включаем/выключаем по настройкам
             _view.Refresh();
             Shell.SyncAnimations();
         }
@@ -245,9 +246,9 @@ namespace MizuEngine
     }
 
     /// <summary>Рисует капсулу и всё внутри неё. Размер меняется «пружинкой» — с лёгким перелётом, как в iOS.</summary>
-    internal sealed class IslandView : FrameworkElement
+    internal sealed partial class IslandView : FrameworkElement
     {
-        enum Mode { Hidden, Idle, Media, Expanded, Notify, Agent }
+        enum Mode { Hidden, Idle, Media, Expanded, Notify, Agent, Hud, Device, Low, Shot, Pick, Timer, TimerDone }
 
         sealed class Parked { public IntPtr Hwnd; public ImageSource Icon; public string Name; }
 
@@ -255,7 +256,7 @@ namespace MizuEngine
         public event Action ShapeChanged;
         public bool Fullscreen;
         public bool Animating;                                   // идёт «джинн» в капсулу или из неё
-        public bool Notifying => DateTime.UtcNow < _notifyUntil;
+        public bool Notifying => DateTime.UtcNow < _notifyUntil || ExtraShowing;   // 0.12: громкость, устройства, скриншоты, таймер — тоже поверх окон
 
         Mode _mode = Mode.Hidden, _content = Mode.Hidden;
         double _w, _h, _vw, _vh, _alpha, _contentAlpha;
@@ -290,15 +291,19 @@ namespace MizuEngine
         public IslandView(Settings s)
         {
             _s = s;
+            _calmTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(1000.0 / CalmFps) };
+            _calmTimer.Tick += (o, e) => CalmTick();
             RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
             MouseEnter += (o, e) => { _hover = true; _hoverAt = DateTime.UtcNow; Wake(); };
             MouseLeave += (o, e) => { _hover = false; _leaveAt = DateTime.UtcNow; Wake(); };
             MouseMove += (o, e) => { if (_mode == Mode.Expanded) InvalidateVisual(); };
             MouseLeftButtonUp += (o, e) => Click(e.GetPosition(this));
+            MouseWheel += (o, e) => OnWheel(e);
             MouseRightButtonUp += (o, e) =>
             {
                 var menu = GlassMenu.Create();
+                AddTimerMenu(menu);
                 GlassMenu.Item(menu, Loc.T("island.settings"), () => Shell.OpenApp?.Invoke());
                 menu.PlacementTarget = this;
                 menu.Placement = PlacementMode.Bottom;
@@ -380,10 +385,14 @@ namespace MizuEngine
 
         Mode Decide()
         {
-            if (!_s.IslandOn || Fullscreen) return Mode.Hidden;
+            if (!_s.IslandOn) return Mode.Hidden;
+            if (Fullscreen) return HudActive ? Mode.Hud : Mode.Hidden;   // громкость видно и в игре «в окне без рамки»
             if (DateTime.UtcNow < _notifyUntil) return Mode.Notify;
+            var extra = DecideExtra();
+            if (extra != null) return extra.Value;
             if (_aText != null) return Mode.Agent;
             if (MediaVisible) return _expanded ? Mode.Expanded : Mode.Media;
+            if (_timerOn) return Mode.Timer;
             if (_s.IslandHideIdle && _parked.Count == 0) return Mode.Hidden;
             return Mode.Idle;
         }
@@ -398,6 +407,8 @@ namespace MizuEngine
             }
             // Размер капсулы в покое — из вкладки «Dynamic Island»; остальные режимы растут от него
             double iw = _s.IslandWidth, ih = _s.IslandHeight;
+            var ex = SizeExtra(m, iw, ih);
+            if (ex != null) { (_tw, _th) = ex.Value; Wake(); return; }
             (_tw, _th) = m switch
             {
                 Mode.Hidden => (iw * 0.7, ih * 0.75),
@@ -420,8 +431,19 @@ namespace MizuEngine
 
         public void TestBounce() => Kick(30, 9);
 
+        // Кадры капсулы. Пока она меняет размер, подпрыгивает или под мышью — каждый кадр (но не чаще ~75 в секунду).
+        // Когда двигается только «эквалайзер» музыки, шар агента или текст уведомления — хватает 30 кадров в секунду
+        // по таймеру. Раньше, пока играла музыка, капсула перерисовывалась на частоте монитора (на 280 Гц — 280 раз
+        // в секунду) часами подряд, даже когда программа просто лежала в трее.
+        const double CalmFps = 30;
+        static double MinFrame => Quality.MinFrame;   // кадры из профиля качества (эко — не чаще 30)
+        readonly DispatcherTimer _calmTimer;
+        readonly System.Diagnostics.Stopwatch _calmClock = new System.Diagnostics.Stopwatch();
+        bool _calm;
+
         void Wake()
         {
+            if (_calm) { _calm = false; _calmTimer.Stop(); }
             if (_hooked) return;
             _hooked = true;
             _last = TimeSpan.Zero;
@@ -430,17 +452,43 @@ namespace MizuEngine
 
         void Sleep()
         {
+            if (_calm) { _calm = false; _calmTimer.Stop(); }
             if (!_hooked) return;
             _hooked = false;
             CompositionTarget.Rendering -= OnFrame;
+        }
+
+        /// <summary>Только «живое» содержимое без движения капсулы — переходим на спокойные 30 кадров в секунду.</summary>
+        void GoCalm()
+        {
+            if (_calm) return;
+            if (_hooked) { _hooked = false; CompositionTarget.Rendering -= OnFrame; }
+            _calm = true;
+            _calmClock.Restart();
+            _calmTimer.Start();
+        }
+
+        void CalmTick()
+        {
+            if (!_calm) return;
+            double dt = Math.Min(1.0 / 20, _calmClock.Elapsed.TotalSeconds);
+            _calmClock.Restart();
+            Step(dt);
         }
 
         void OnFrame(object sender, EventArgs e)
         {
             var now = ((RenderingEventArgs)e).RenderingTime;
             if (now == _last) return;
+            if (_last != TimeSpan.Zero && (now - _last).TotalSeconds < MinFrame) return;
             double dt = _last == TimeSpan.Zero ? 1.0 / 60 : Math.Min(1.0 / 30, (now - _last).TotalSeconds);
             _last = now;
+            Step(dt);
+        }
+
+        void Step(double dt)
+        {
+            PerfLog.IslandFrames++;
             _time += dt;
 
             // Наведение: плеер раскрывается через мгновение, закрывается, когда мышь ушла
@@ -448,6 +496,7 @@ namespace MizuEngine
             if (_mode == Mode.Media && _hover && (t - _hoverAt).TotalSeconds > 0.25) { _expanded = true; Refresh(); }
             if (_expanded && !_hover && (t - _leaveAt).TotalSeconds > 0.6) { _expanded = false; Refresh(); }
             if (_mode == Mode.Notify && t >= _notifyUntil) Refresh();
+            bool extraMoving = StepExtra(dt);
 
             bool moving = IslandShape.Step(ref _w, ref _vw, _tw, dt, _s) | IslandShape.Step(ref _h, ref _vh, _th, dt, _s);
             moving |= Approach(ref _alpha, _mode == Mode.Hidden ? 0 : 1, dt, 10);
@@ -459,8 +508,11 @@ namespace MizuEngine
             ShapeChanged?.Invoke();
 
             // Музыка играет — «эквалайзер» двигается; иначе, когда всё успокоилось, кадры не считаем
-            bool live = (_media?.Playing == true && (_mode == Mode.Media || _mode == Mode.Expanded)) || _hover || _mode == Mode.Notify || _mode == Mode.Agent;
+            moving |= extraMoving;
+            bool live = (_media?.Playing == true && (_mode == Mode.Media || _mode == Mode.Expanded)) || _hover || _mode == Mode.Notify || _mode == Mode.Agent || LiveExtra;
             if (!moving && !live) Sleep();
+            else if (!moving && !_hover) GoCalm();
+            else if (_calm) Wake();   // снова пошло движение (новый трек, уведомление) — обратно на полную частоту
         }
 
         static bool Approach(ref double v, double target, double dt, double speed)
@@ -474,6 +526,7 @@ namespace MizuEngine
 
         void Click(Point p)
         {
+            if (ClickExtra(p)) return;
             switch (_mode)
             {
                 case Mode.Notify:
@@ -558,6 +611,7 @@ namespace MizuEngine
                         case Mode.Expanded: if (pill.Width > 40) DrawExpanded(dc, pill, dpi); break;
                         case Mode.Notify: if (pill.Height > 22) DrawNotify(dc, pill, dpi); break;
                         case Mode.Agent: if (pill.Height > 14) DrawAgent(dc, pill, dpi); break;
+                        default: DrawExtra(dc, pill, dpi); break;
                     }
                 }
                 catch (ArgumentException) { }
@@ -572,7 +626,16 @@ namespace MizuEngine
             _parkedRects.Clear();
             if (_parked.Count == 0) return;
             double s = 20, gap = 6, total = _parked.Count * s + (_parked.Count - 1) * gap;
-            double x = pill.X + (pill.Width - total) / 2, y = pill.Y + (pill.Height - s) / 2;
+            double y = pill.Y + (pill.Height - s) / 2;
+            // 0.12: где стоят значки — слева, по центру или справа (вкладка «Dynamic Island»).
+            // Отступ от края — как от верха, плюс немного: значок не залезает на скругление капсулы
+            double pad = Math.Max(8, (pill.Height - s) / 2 + 4);
+            double x = _s.IslandIconsAlign switch
+            {
+                "left" => pill.X + pad,
+                "right" => pill.Right - pad - total,
+                _ => pill.X + (pill.Width - total) / 2,
+            };
             foreach (var p in _parked)
             {
                 var rect = new Rect(x, y, s, s);
@@ -589,7 +652,9 @@ namespace MizuEngine
             double s = pill.Height - 12;
             var art = new Rect(pill.X + 8, pill.Y + 6, s, s);
             DrawArt(dc, art, 6);
-            DrawBars(dc, new Rect(pill.Right - 30, pill.Y + 9, 20, pill.Height - 18));
+            // 0.12: идёт таймер — справа вместо «эквалайзера» оранжевые цифры
+            if (_timerOn) DrawTimerText(dc, pill, VisualTreeHelper.GetDpi(this).PixelsPerDip, _timerPaused ? Gray : Orange);
+            else DrawBars(dc, new Rect(pill.Right - 30, pill.Y + 9, 20, pill.Height - 18));
         }
 
         void DrawExpanded(DrawingContext dc, Rect pill, double dpi)

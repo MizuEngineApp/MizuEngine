@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -321,6 +321,8 @@ namespace MizuEngine
             sp.Children.Add(title);
             string when = g.Forever ? Loc.T("plus.congrats.forever") : string.Format(Loc.T("plus.congrats.until"), g.Until.ToLocalTime().ToString("d MMMM yyyy"));
             sp.Children.Add(new TextBlock { Text = when, FontSize = 15, Foreground = new SolidColorBrush(Color.FromRgb(0xDD, 0xD6, 0xFE)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            if (g.Source == "trial" || g.Source == "invite")   // 0.12: пробный период и награда за друга
+                sp.Children.Add(new TextBlock { Text = Loc.T(g.Source == "trial" ? "plus.congrats.trial" : "plus.congrats.invite"), FontSize = 12.5, Foreground = new SolidColorBrush(Color.FromArgb(0xC0, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 440 });
             if (g.Source == "admin")
                 sp.Children.Add(new TextBlock { Text = Loc.T("plus.congrats.admin"), FontSize = 12.5, Foreground = new SolidColorBrush(Color.FromArgb(0xC0, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
 

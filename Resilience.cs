@@ -37,18 +37,24 @@ namespace MizuEngine
                 // Снимок прошлого зависания старше 2 дней больше не нужен (он большой — сотни МБ)
                 try { if (File.Exists(HangDump) && DateTime.Now - File.GetLastWriteTime(HangDump) > TimeSpan.FromDays(2)) File.Delete(HangDump); } catch { }
                 _hangEvent = new EventWaitHandle(false, EventResetMode.AutoReset, HangEventName(Environment.ProcessId));
-                Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--watchdog " + Environment.ProcessId)
+                using var wd = Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--watchdog " + Environment.ProcessId)
                 {
                     UseShellExecute = false, CreateNoWindow = true,
                     WorkingDirectory = Path.GetDirectoryName(Environment.ProcessPath)
                 });
+                PerfLog.WatchdogPid = wd?.Id ?? 0;   // журнал нагрузки показывает и сторожа
             }
             catch (Exception e) { Settings.Log(e); }
         }
 
-        /// <summary>Основной процесс: окно зависло — просим сторожа снять снимок памяти (по нему видно, где именно застряли).</summary>
+        /// <summary>
+        /// Основной процесс: окно зависло — просим сторожа снять снимок памяти (по нему видно, где именно застряли).
+        /// Только когда включён «Журнал нагрузки» (Настройки → Данные): полный снимок весил 500–870 МБ, на время записи
+        /// останавливал программу и нагружал диск (и антивирус, который его проверял) — это само по себе давало долгие лаги.
+        /// </summary>
         public static void RequestHangDump()
         {
+            if (!PerfLog.Enabled) { Settings.Log(new Exception("Снимок памяти не снимаем: «Журнал нагрузки» выключен (Настройки → Данные)")); return; }
             try { _hangEvent?.Set(); } catch { }
         }
 
@@ -137,8 +143,10 @@ namespace MizuEngine
             {
                 using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
                 {
-                    // Полная память + потоки и дескрипторы: этого хватает, чтобы увидеть стеки .NET
-                    const uint type = 0x2 | 0x4 | 0x20 | 0x800 | 0x1000 | 0x20000;
+                    // Не вся память, а только своя (кучи и стеки) + потоки и дескрипторы — как «heap»-снимок dotnet-dump:
+                    // стеки .NET видны так же, а файл в несколько раз меньше и пишется быстрее, чем полный (0x2)
+                    // DataSegs | HandleData | UnloadedModules | PrivateReadWriteMemory | FullMemoryInfo | ThreadInfo | IgnoreInaccessibleMemory
+                    const uint type = 0x1 | 0x4 | 0x20 | 0x200 | 0x800 | 0x1000 | 0x20000;
                     if (!MiniDumpWriteDump(p.Handle, (uint)pid, fs.SafeFileHandle, type, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero))
                         throw new Exception("MiniDumpWriteDump: ошибка " + Marshal.GetLastWin32Error());
                 }
@@ -186,6 +194,9 @@ namespace MizuEngine
     {
         static long _beat;
         static Dispatcher _ui;
+
+        /// <summary>Сколько миллисекунд главный поток не отмечался (для журнала нагрузки).</summary>
+        public static long SilentMs => _ui == null ? 0 : Environment.TickCount64 - Interlocked.Read(ref _beat);
 
         public static void Start(Dispatcher ui)
         {
