@@ -30,6 +30,9 @@ namespace MizuEngine
         public string DmFrom = "followers";     // everyone / followers (подписчики и друзья) / friends
         public string DmStrangers = "requests"; // requests (в «Запросы») / chats (сразу в чаты)
         public string BannerFx, BannerAnim, AvatarFrame, AvatarAnim;
+        // С 0.12.1 (Mizu Plus, v14.sql): градиент ника, значок-статус, цвет значка Plus, с какого дня подписка идёт без перерыва
+        public string NickStyle, StatusIcon, PlusColor;
+        public DateTime PlusSince;
 
         /// <summary>Подписчик Mizu Plus — у ника значок Plus.</summary>
         public bool IsPlus => PlusForever || PlusUntil > DateTime.UtcNow;
@@ -77,7 +80,11 @@ namespace MizuEngine
                 BannerFx = (string)j["banner_fx"],
                 BannerAnim = (string)j["banner_anim"],
                 AvatarFrame = (string)j["avatar_frame"],
-                AvatarAnim = (string)j["avatar_anim"]
+                AvatarAnim = (string)j["avatar_anim"],
+                NickStyle = (string)j["nick_style"],
+                StatusIcon = (string)j["status_icon"],
+                PlusColor = (string)j["plus_color"],
+                PlusSince = SocialApi.Utc(j["plus_since"])
             }.Fix();
         }
 
@@ -1239,6 +1246,10 @@ namespace MizuEngine
             if (e.Contains("anim_bad")) return Loc.T("err.upload");
             if ((e.Contains("could not find") || e.Contains("does not exist") || e.Contains("schema cache")) &&
                 (e.Contains("links") || e.Contains("np_vis") || e.Contains("banner_fx") || e.Contains("avatar_frame") || e.Contains("banner_anim") || e.Contains("avatar_anim") || e.Contains("now_playing")))
+                return Loc.T("err.server_old");
+            // 0.12.1: оформление Plus (v14.sql)
+            if ((e.Contains("could not find") || e.Contains("does not exist") || e.Contains("schema cache")) &&
+                (e.Contains("nick_style") || e.Contains("status_icon") || e.Contains("plus_color") || e.Contains("plus_since")))
                 return Loc.T("err.server_old");
             // 0.12: чаты (v12.sql)
             if (e.Contains("edit_denied")) return Loc.T("chats.err.edit");

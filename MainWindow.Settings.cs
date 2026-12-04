@@ -63,21 +63,22 @@ namespace MizuEngine
 
         void SetTab_Click(object sender, RoutedEventArgs e) =>
             ShowSettingsTab(sender == SetTabSound ? "sound" : sender == SetTabNotify ? "notify" : sender == SetTabAccount ? "account"
-                          : sender == SetTabWindow ? "window" : sender == SetTabData ? "data" : sender == SetTabPerf ? "perf" : "general");
+                          : sender == SetTabWindow ? "window" : sender == SetTabData ? "data" : sender == SetTabPerf ? "perf" : sender == SetTabGhost ? "ghost" : "general");
 
         /// <summary>Открыть вкладку настроек (из «Чатов» кнопкой 🔊 — сразу «Звук»).</summary>
         internal void ShowSettingsTab(string tab)
         {
             FrameworkElement page = tab switch
             {
-                "sound" => SetSound, "notify" => SetNotify, "account" => SetAccount, "window" => SetWindow, "data" => SetData, "perf" => SetPerf, _ => SetGeneral
+                "sound" => SetSound, "notify" => SetNotify, "account" => SetAccount, "window" => SetWindow, "data" => SetData, "perf" => SetPerf, "ghost" => SetGhost, _ => SetGeneral
             };
             var pill = tab switch
             {
-                "sound" => SetTabSound, "notify" => SetTabNotify, "account" => SetTabAccount, "window" => SetTabWindow, "data" => SetTabData, "perf" => SetTabPerf, _ => SetTabGeneral
+                "sound" => SetTabSound, "notify" => SetTabNotify, "account" => SetTabAccount, "window" => SetTabWindow, "data" => SetTabData, "perf" => SetTabPerf, "ghost" => SetTabGhost, _ => SetTabGeneral
             };
             pill.IsChecked = true;
             if (page == SetAccount) BuildAccountTab();
+            if (page == SetGhost) { SetGhost.Children.Clear(); SetGhost.Children.Add(Ghost.Page(ShowToast)); }   // 0.12.1: «Призрак» (Plus)
             if (page == SetData) UpdateCacheSize();
             if (page == SetPerf) BuildPerfTab(); else StopPerfTimer();
             if (page == SetNotify) NotifyIslandSwitch.IsChecked = _s.IslandNotify;   // могли поменять на странице «Док»

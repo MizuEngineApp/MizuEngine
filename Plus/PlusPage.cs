@@ -67,6 +67,12 @@ namespace MizuEngine
             else if (Plus.IsActive)
             {
                 root.Children.Add(TrialCard());   // 0.12: идёт пробный период — таймер до конца
+                // 0.12.1: стаж подписки и оформление ника (видят все)
+                var me = SocialApi.MyProfile;
+                root.Children.Add(Section("plus.tenure.section"));
+                root.Children.Add(PlusLook.TenureCard(me));
+                root.Children.Add(Section("plus.look.section"));
+                root.Children.Add(PlusLook.Editor(me, _toast, null));
                 if (!Plus.Forever) { root.Children.Add(Section("plus.extend")); root.Children.Add(PayBlock()); }
                 root.Children.Add(InviteSection());
                 root.Children.Add(Section("livebg.title"));
@@ -81,6 +87,8 @@ namespace MizuEngine
                 root.Children.Add(OfficialCard());
                 root.Children.Add(Section("plus.accounts"));
                 root.Children.Add(AccountsCard());
+                root.Children.Add(Section("plus.what.all"));
+                root.Children.Add(Features(true));
             }
             else
             {
@@ -312,34 +320,111 @@ namespace MizuEngine
 
         // ================== что даёт Plus ==================
 
-        static readonly (string glyph, string key)[] FeatureList =
+        // 0.12.1: всё, что входит в Mizu Plus, по разделам. fresh — пометка «Новое» (появилось в этой версии).
+        static readonly (string head, (string glyph, string key, bool fresh)[] items)[] FeatureGroups =
         {
-            ("", "plus.f.video"), ("", "plus.f.live"), ("", "plus.f.accounts"),
-            ("", "plus.f.custom"), ("", "plus.f.presets"), ("plus", "plus.f.badge")
+            ("plus.g.look", new[]
+            {
+                ("\uE714", "plus.f.video", false), ("\uE771", "plus.f.live", false),
+                ("\uE945", "plus.f.effects", false), ("\uE962", "plus.f.cursors", false)
+            }),
+            ("plus.g.profile", new[]
+            {
+                ("nick", "plus.f.nick", true), ("status", "plus.f.status", true),
+                ("plus", "plus.f.color", true), ("tenure", "plus.f.tenure", true),
+                ("\uE790", "plus.f.decor", false), ("\uE71B", "plus.f.links", false)
+            }),
+            ("plus.g.chats", new[]
+            {
+                ("\uE76E", "plus.f.reacts", true), ("\uE945", "plus.f.fx", true),
+                ("\uED1A", "plus.f.ghost", true), ("\uE8C1", "plus.f.translate", true),
+                ("\uE8B7", "plus.f.folders", true)
+            }),
+            ("plus.g.more", new[]
+            {
+                ("\uE8F1", "plus.f.presets", false), ("\uE99A", "plus.f.muzule", false),
+                ("\uE716", "plus.f.accounts", false), ("plus", "plus.f.badge", false)
+            })
         };
 
         FrameworkElement Features(bool unlocked)
         {
-            var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
-            foreach (var (glyph, key) in FeatureList)
+            var root = new StackPanel();
+            foreach (var (head, items) in FeatureGroups)
             {
-                var g = new Grid();
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                g.ColumnDefinitions.Add(new ColumnDefinition());
-                FrameworkElement icon = glyph == "plus" ? UI.PlusBadge(30, clickable: false) : UI.Squircle(glyph, (UI.PlusLight, UI.PlusDeep), 34);
-                icon.VerticalAlignment = VerticalAlignment.Top;
-                g.Children.Add(icon);
-                var text = new StackPanel { Margin = new Thickness(14, 0, 0, 0) };
-                text.Children.Add(UI.L(key, 14.5, true, wrap: true));
-                text.Children.Add(Gap(UI.L(key + ".d", 12.5, sub: true, wrap: true), 3));
-                Grid.SetColumn(text, 1);
-                g.Children.Add(text);
-                var card = new Border { CornerRadius = new CornerRadius(18), Padding = new Thickness(16), Margin = new Thickness(0, 0, 10, 10), Child = g, BorderThickness = new Thickness(1) };
-                card.SetResourceReference(Border.BackgroundProperty, "CardBg");
-                card.SetResourceReference(Border.BorderBrushProperty, "CardRim");
-                grid.Children.Add(card);
+                var title = UI.L(head, 13, true);
+                title.SetResourceReference(TextBlock.ForegroundProperty, "SubText");
+                title.Margin = new Thickness(4, root.Children.Count == 0 ? 0 : 10, 0, 8);
+                root.Children.Add(title);
+                var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+                foreach (var (glyph, key, fresh) in items) grid.Children.Add(FeatureCard(glyph, key, fresh, unlocked));
+                root.Children.Add(grid);
             }
-            return grid;
+            return root;
+        }
+
+        static FrameworkElement FeatureIcon(string glyph)
+        {
+            switch (glyph)
+            {
+                case "plus": return UI.PlusBadge(30, clickable: false);
+                case "tenure": return UI.PlusBadge(30, clickable: false, color: "gold", tenure: 12);
+                case "status":
+                {
+                    var box = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(10), Child = PlusLook.StatusIcon("sparkle", 22) };
+                    box.Background = new SolidColorBrush(Color.FromArgb(0x30, 0xC0, 0x84, 0xFC));
+                    return box;
+                }
+                case "nick":
+                {
+                    var t = new TextBlock { Text = "Aa", FontSize = 17, FontWeight = FontWeights.Black, Foreground = PlusLook.NickBrush("galaxy"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                    var box = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(10), Child = t };
+                    box.Background = new SolidColorBrush(Color.FromArgb(0x30, 0x81, 0x8C, 0xF8));
+                    return box;
+                }
+                default: return UI.Squircle(glyph, (UI.PlusLight, UI.PlusDeep), 34);
+            }
+        }
+
+        FrameworkElement FeatureCard(string glyph, string key, bool fresh, bool unlocked)
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            var icon = FeatureIcon(glyph);
+            icon.VerticalAlignment = VerticalAlignment.Top;
+            g.Children.Add(icon);
+            var text = new StackPanel { Margin = new Thickness(14, 0, 0, 0) };
+            var titleRow = new WrapPanel();
+            var t = UI.L(key, 14.5, true, wrap: true);
+            t.Margin = new Thickness(0, 0, 8, 0);
+            titleRow.Children.Add(t);
+            if (fresh)
+            {
+                var chip = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(7, 1, 7, 2), VerticalAlignment = VerticalAlignment.Center };
+                chip.Background = new LinearGradientBrush(UI.PlusMid, UI.PlusDeep, 0);
+                var ct = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White };
+                ct.SetResourceReference(TextBlock.TextProperty, "plus.new");
+                chip.Child = ct;
+                titleRow.Children.Add(chip);
+            }
+            text.Children.Add(titleRow);
+            text.Children.Add(Gap(UI.L(key + ".d", 12.5, sub: true, wrap: true), 3));
+            Grid.SetColumn(text, 1);
+            g.Children.Add(text);
+            var card = new Border { CornerRadius = new CornerRadius(18), Padding = new Thickness(16), Margin = new Thickness(0, 0, 10, 10), Child = g, BorderThickness = new Thickness(1) };
+            card.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            card.SetResourceReference(Border.BorderBrushProperty, "CardRim");
+            if (unlocked)
+            {
+                var ok = UI.Icon("\uE73E", 12, accent: true);
+                ok.HorizontalAlignment = HorizontalAlignment.Right;
+                ok.VerticalAlignment = VerticalAlignment.Top;
+                ok.Margin = new Thickness(0, -6, -6, 0);
+                Grid.SetColumn(ok, 1);
+                g.Children.Add(ok);
+            }
+            return card;
         }
 
         // ================== тема из видео ==================

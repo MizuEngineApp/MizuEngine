@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -46,7 +46,7 @@ namespace MizuEngine
 
         static void Ping()
         {
-            if (Supa.SignedIn) _ = SocialApi.PresencePing(true);
+            if (Supa.SignedIn) _ = SocialApi.PresencePing(!Ghost.NoOnline);   // 0.12.1: «Призрак» — не показываем «в сети»
         }
 
         /// <summary>Выход из программы: «не в сети» (ждём ответа не больше полутора секунд).</summary>
@@ -71,15 +71,22 @@ namespace MizuEngine
             avatar.HorizontalAlignment = HorizontalAlignment.Stretch;
             avatar.VerticalAlignment = VerticalAlignment.Stretch;
             g.Children.Add(avatar);
-            double d = Math.Max(9, Math.Round(size * 0.27));
+            // 0.12.1: на крупных аватарках (профиль, панель справа) кружок не больше 20 px
+            double d = Math.Min(20, Math.Max(9, Math.Round(size * 0.27)));
+            // 0.12.1: без обводки, как в Telegram
             var dot = new Ellipse
             {
                 Width = d, Height = d, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-                StrokeThickness = Math.Max(1.5, d * 0.17), Visibility = Visibility.Collapsed, IsHitTestVisible = false,
-                Margin = new Thickness(0, 0, size * 0.02, size * 0.02)
+                Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+                Margin = new Thickness(0, 0, size * 0.02, size * 0.02), Tag = DotTag
             };
-            dot.Stroke = new SolidColorBrush(LightTheme() ? Color.FromRgb(0xF4, 0xF7, 0xFB) : Color.FromRgb(0x14, 0x17, 0x20));
             g.Children.Add(dot);
+            // Как в Telegram: вокруг кружка в аватарке «вырез» под фон (настоящая прозрачность, не цветная обводка).
+            // Вырез растёт вместе с появлением кружка и исчезает вместе с ним.
+            double m = size * 0.02, c = size - m - d / 2, gap = Math.Max(1.5, Math.Round(d * 0.16, 1));
+            var hole = new EllipseGeometry(new Point(c, c), 0, 0);
+            avatar.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, avatar.Clip ?? new RectangleGeometry(new Rect(0, 0, size, size)), hole);
+            Holes.Add(dot, new Hole { Geo = hole, R = d / 2 + gap });
             Watch(userId, dot, null);
             return g;
         }
@@ -147,13 +154,61 @@ namespace MizuEngine
         static bool Alive<T>(WeakReference<T> r) where T : FrameworkElement =>
             r != null && r.TryGetTarget(out var e) && (e.IsLoaded || !e.IsInitialized || e.Parent != null);
 
+        sealed class Hole { public EllipseGeometry Geo; public double R; }
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Ellipse, Hole> Holes = new System.Runtime.CompilerServices.ConditionalWeakTable<Ellipse, Hole>();
+
+        /// <summary>Вырез под кружок (в координатах аватарки) — чтобы рамка аватарки вырезала под кружок то же место.</summary>
+        public static Geometry HoleOf(Ellipse dot) => dot != null && Holes.TryGetValue(dot, out var h) ? h.Geo : null;
+
+        static void SetHole(Ellipse dot, bool open)
+        {
+            if (!Holes.TryGetValue(dot, out var h)) return;
+            double to = open ? h.R : 0;
+            if (Math.Abs(h.Geo.RadiusX - to) < 0.01) return;
+            Anim.To(h.Geo, EllipseGeometry.RadiusXProperty, to, Motion.Ms(open ? 260 : 200));
+            Anim.To(h.Geo, EllipseGeometry.RadiusYProperty, to, Motion.Ms(open ? 260 : 200));
+        }
+
+        /// <summary>Метка кружка «в сети» на аватарке — по ней рамка аватарки находит кружок и поднимает его поверх себя.</summary>
+        public const string DotTag = "online-dot";
+
+        static readonly Color GreenC = Color.FromRgb(0x34, 0xC7, 0x59), GrayC = Color.FromRgb(0x8E, 0x94, 0x9E);
+
         static void Paint(Presence p, Ellipse dot, TextBlock text)
         {
             if (dot != null)
             {
-                dot.Visibility = p == null ? Visibility.Collapsed : Visibility.Visible;
-                if (p != null) dot.Fill = p.Online ? Green : Gray;
                 dot.ToolTip = p == null ? null : Describe(p);
+                if (p == null)
+                {
+                    SetHole(dot, false);
+                    if (dot.Visibility == Visibility.Visible)
+                        Anim.To(dot, UIElement.OpacityProperty, 0, Motion.Ms(220), done: () => { if (dot.Opacity < 0.05) dot.Visibility = Visibility.Collapsed; });
+                }
+                else
+                {
+                    // 0.12.1: зашёл в сеть / вышел — кружок плавно перекрашивается (серый ⇄ зелёный), а появляется — плавно проявляется
+                    var to = p.Online ? GreenC : GrayC;
+                    if (dot.Fill is not SolidColorBrush b || b.IsFrozen)
+                    {
+                        b = new SolidColorBrush(to);
+                        dot.Fill = b;
+                    }
+                    else if (b.Color != to)
+                    {
+                        var a = new System.Windows.Media.Animation.ColorAnimation(to, TimeSpan.FromMilliseconds(Motion.Ms(420)))
+                        { EasingFunction = new System.Windows.Media.Animation.QuadraticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut } };
+                        b.BeginAnimation(SolidColorBrush.ColorProperty, a);
+                        if (p.Online) Motion.Pop(dot, 1.3);
+                    }
+                    SetHole(dot, true);
+                    if (dot.Visibility != Visibility.Visible || dot.Opacity < 1)
+                    {
+                        bool first = dot.Visibility != Visibility.Visible;
+                        dot.Visibility = Visibility.Visible;
+                        Anim.To(dot, UIElement.OpacityProperty, 1, Motion.Ms(260), from: first ? 0 : (double?)null);
+                    }
+                }
             }
             if (text != null)
             {

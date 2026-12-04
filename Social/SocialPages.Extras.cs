@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -95,7 +95,26 @@ namespace MizuEngine
             var holder = new Grid { HorizontalAlignment = ring.HorizontalAlignment, VerticalAlignment = ring.VerticalAlignment, Margin = ring.Margin };
             ring.Margin = new Thickness(0);
             holder.Children.Add(ring);
-            holder.Children.Add(new FrameFx(p.AvatarFrame, ringSize) { Margin = new Thickness(-FrameFx.Pad) });
+            // 0.12.1: рамка прилегает прямо к фото, как в предпросмотре «Оформления» (раньше между ними был тёмный ободок)
+            double border = ring.BorderThickness.Left;
+            double inner = ringSize - border * 2;
+            ring.BorderBrush = Brushes.Transparent;
+            ring.Background = Brushes.Transparent;
+            var frame = new FrameFx(p.AvatarFrame, inner) { Margin = new Thickness(-(FrameFx.Pad - border)), IsHitTestVisible = false };
+            holder.Children.Add(frame);
+            // Кружок «в сети» — поверх рамки, на том же месте
+            if (ring.Child is Grid face && face.Children.OfType<System.Windows.Shapes.Ellipse>().FirstOrDefault(e => Equals(e.Tag, Online.DotTag)) is System.Windows.Shapes.Ellipse dot)
+            {
+                face.Children.Remove(dot);
+                // Рамка тоже «вырезана» под кружок — тот же вырез, что и в фото (фото начинается в рамке со сдвигом Pad)
+                var hole = Online.HoleOf(dot);
+                if (hole != null)
+                    frame.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, frame.Width, frame.Height)),
+                        new GeometryGroup { Children = { hole }, Transform = new TranslateTransform(FrameFx.Pad, FrameFx.Pad) });
+                var top = new Grid { Width = inner, Height = inner, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+                top.Children.Add(dot);
+                holder.Children.Add(top);
+            }
             return holder;
         }
 
@@ -430,6 +449,9 @@ namespace MizuEngine
                 _toast(Loc.T("profile.saved"));
                 await ShowProfile(null);
             }
+
+            // --- 0.12.1: ник, значок-статус и цвет значка Plus ---
+            sp.Children.Add(PlusLook.Editor(p, _toast, () => ShowProfile(null), bare: true, buttons: true));
 
             // --- баннер ---
             sp.Children.Add(SubHead("decor.banner"));

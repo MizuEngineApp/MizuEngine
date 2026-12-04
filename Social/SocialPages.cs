@@ -594,10 +594,10 @@ namespace MizuEngine
             body.Children.Add(WithFrame(ring, p, 120));   // рамка аватарки (Mizu Plus)
 
             var info = new StackPanel { Margin = new Thickness(22, 10, 22, 20) };
-            var nameRow = UI.Row(UI.T(p.Nickname, 24, true));
+            var nameRow = UI.Row(PlusLook.NickLive(UI.T(p.Nickname, 24, true), p));   // 0.12.1: градиентный ник переливается
             nameRow.HorizontalAlignment = HorizontalAlignment.Center;
             if (p.Verified) { var b = UI.AnimatedBadge(22, p.Badge); b.Margin = new Thickness(8, 1, 0, 0); nameRow.Children.Add(b); }
-            if (p.IsPlus) { var pb = UI.PlusBadge(22, big: true); pb.Margin = new Thickness(8, 1, 0, 0); nameRow.Children.Add(pb); }
+            if (p.IsPlus) { var pb = UI.PlusAfter(p, 22, 8, big: true); pb.Margin = new Thickness(8, 1, 0, 0); nameRow.Children.Add(pb); }
             info.Children.Add(nameRow);
             var handle = UI.T("@" + p.Handle, 14, sub: true);
             handle.HorizontalAlignment = HorizontalAlignment.Center;
@@ -965,9 +965,9 @@ namespace MizuEngine
             var head = new Grid();
             var who = UI.Row(UI.Avatar(author, 38));
             var names = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            var nr = UI.Row(UI.T(author.Nickname, 14, true));
+            var nr = UI.Row(PlusLook.Nick(UI.T(author.Nickname, 14, true), author));
             if (author.Verified) { var b = UI.Badge(15, author.Badge); b.Margin = new Thickness(6, 0, 0, 0); nr.Children.Add(b); }
-            if (author.IsPlus) nr.Children.Add(UI.PlusAfter(15));
+            if (author.IsPlus) nr.Children.Add(UI.PlusAfter(author, 15));
             names.Children.Add(nr);
             names.Children.Add(UI.T(UI.Ago(post.Created), 11.5, sub: true));
             who.Children.Add(names);

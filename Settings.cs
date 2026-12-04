@@ -100,6 +100,13 @@ namespace MizuEngine
         public Dictionary<string, long> GroupRead { get; set; } = new Dictionary<string, long>();   // группа → последнее прочитанное сообщение
         public List<string> ChatMuted { get; set; } = new List<string>();   // 0.11.6: чаты без уведомлений и звука: "<аккаунт>:u:<id>" / "<аккаунт>:g:<id>"
         public bool ChatInfoOpen { get; set; } = true;                      // 0.11.6: панель профиля справа в «Чатах» открыта
+        // 0.12.1: «Призрак» (Mizu Plus), как в AyuGram
+        public bool GhostOn { get; set; }                    // режим призрака включён
+        public bool GhostNoRead { get; set; } = true;        // не отправлять «прочитано»
+        public bool GhostNoOnline { get; set; } = true;      // не показывать «в сети»
+        public bool GhostNoTyping { get; set; } = true;      // не показывать «печатает…»
+        public bool GhostReadOnReply { get; set; } = true;   // отметить прочитанным, когда сам ответил в чат
+        public List<ChatFolder> ChatFolders { get; set; } = new List<ChatFolder>();   // 0.12.1: свои папки чатов (Mizu Plus, до 4 на аккаунт)
         public bool NotifyPreview { get; set; } = true;      // показывать текст сообщения в уведомлении
         public bool NotifyDnd { get; set; }                  // «Не беспокоить»: без звука и всплывающих уведомлений
 
@@ -330,5 +337,14 @@ namespace MizuEngine
 
         [System.Text.Json.Serialization.JsonIgnore]
         public bool IsFolder => Apps != null;
+    }
+
+    /// <summary>0.12.1: своя папка чатов (Mizu Plus): название и ключи чатов "u:&lt;id&gt;" / "g:&lt;id&gt;".</summary>
+    internal sealed class ChatFolder
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string Account { get; set; }
+        public string Name { get; set; }
+        public List<string> Keys { get; set; } = new List<string>();
     }
 }

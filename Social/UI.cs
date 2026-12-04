@@ -407,7 +407,7 @@ namespace MizuEngine
         /// Значок Mizu Plus: фиолетовый «кристалл» (шестигранник со скруглёнными углами) с белым плюсом.
         /// Его видят все — рядом с ником подписчика. Крупный (big) мягко светится и переливается бликом.
         /// </summary>
-        public static FrameworkElement PlusBadge(double size, bool big = false, bool clickable = true)
+        public static FrameworkElement PlusBadge(double size, bool big = false, bool clickable = true, string color = null, int tenure = 0)
         {
             if (_hex == null)
             {
@@ -415,11 +415,19 @@ namespace MizuEngine
                 _plusSign = Geometry.Parse("M 12,7.6 L 12,16.4 M 7.6,12 L 16.4,12"); _plusSign.Freeze();
                 _hexShine = Geometry.Parse("M 6.2,8.1 L 12,4.8 L 17.8,8.1"); _hexShine.Freeze();
             }
-            var fill = PlusBrush();
+            // 0.12.1: цвет значка выбирает подписчик (PlusLook), а стаж добавляет детали: 3 мес. — блик, 6 — внутренняя грань, 12 — золотая кромка
+            var fill = PlusLook.IsBadgeColor(color) ? PlusLook.BadgeBrush(color) : PlusBrush();
             var canvas = new Canvas { Width = 24, Height = 24 };
+            if (tenure >= 12)
+                canvas.Children.Add(new Path { Data = _hex, Stroke = TenureGold(), StrokeThickness = 4.4, StrokeLineJoin = PenLineJoin.Round });
             canvas.Children.Add(new Path { Data = _hex, Fill = fill, Stroke = fill, StrokeThickness = 2.4, StrokeLineJoin = PenLineJoin.Round });
+            if (tenure >= 6)
+            {
+                _hexInner ??= Frozen(Geometry.Parse("M 12,4.4 L 18.6,8.2 L 18.6,15.8 L 12,19.6 L 5.4,15.8 L 5.4,8.2 Z"));
+                canvas.Children.Add(new Path { Data = _hexInner, Stroke = new SolidColorBrush(Color.FromArgb(0x70, 255, 255, 255)), StrokeThickness = 0.8, StrokeLineJoin = PenLineJoin.Round });
+            }
             canvas.Children.Add(new Path { Data = _plusSign, Stroke = Brushes.White, StrokeThickness = size < 18 ? 3 : 2.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
-            if (size >= 20)
+            if (size >= 20 || tenure >= 3)
                 canvas.Children.Add(new Path { Data = _hexShine, Stroke = new SolidColorBrush(Color.FromArgb(0x80, 255, 255, 255)), StrokeThickness = 0.9, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round });
             var box = new Viewbox { Width = size, Height = size, Child = canvas, VerticalAlignment = VerticalAlignment.Center };
             var g = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
@@ -427,7 +435,7 @@ namespace MizuEngine
 
             if (big)
             {
-                var glow = new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 0, BlurRadius = 16, Color = PlusMid, Opacity = 0.85 };
+                var glow = new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 0, BlurRadius = 16, Color = PlusLook.BadgeTones(color).mid, Opacity = 0.85 };
                 var pulse = new System.Windows.Media.Animation.DoubleAnimation(0.4, 0.95, TimeSpan.FromSeconds(1.6))
                 {
                     AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
@@ -445,6 +453,23 @@ namespace MizuEngine
             }
             return g;
         }
+
+        static Geometry _hexInner;
+        static Brush _tenureGold;
+        static Geometry Frozen(Geometry g) { g.Freeze(); return g; }
+
+        /// <summary>Золотая кромка значка за год подписки подряд.</summary>
+        static Brush TenureGold()
+        {
+            if (_tenureGold != null) return _tenureGold;
+            var b = new LinearGradientBrush(Color.FromRgb(0xFF, 0xF1, 0xB8), Color.FromRgb(0xE0, 0x9B, 0x1A), new Point(0, 0), new Point(1, 1));
+            b.Freeze();
+            return _tenureGold = b;
+        }
+
+        /// <summary>0.12.1: значок Plus подписчика — в его цвете, со ступенью стажа и значком-статусом. Без Plus — пусто.</summary>
+        public static FrameworkElement PlusAfter(Profile p, double size, double left = 6, bool big = false) =>
+            p == null || !p.IsPlus ? null : PlusLook.After(p, size, left, big);
 
         /// <summary>Значок Plus с отступом слева — чтобы дописать его после ника и галочки.</summary>
         public static FrameworkElement PlusAfter(double size, double left = 6, bool big = false)
@@ -721,9 +746,9 @@ namespace MizuEngine
             // Кружок «в сети» — только у людей (у групп и ботов его нет)
             bool person = p.Id != null && !p.Id.StartsWith("group:") && !p.Bot;
             grid.Children.Add(person ? Online.WithDot(Avatar(p, 44), p.Id, 44) : Avatar(p, 44));
-            var name = Row(T(p.Nickname, 15, true));
+            var name = Row(PlusLook.Nick(T(p.Nickname, 15, true), p));
             if (p.Verified) { var b = Badge(16, p.Badge); b.Margin = new Thickness(6, 0, 0, 0); name.Children.Add(b); }
-            if (p.IsPlus) name.Children.Add(PlusAfter(16));
+            if (p.IsPlus) name.Children.Add(PlusAfter(p, 16));
             var info = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(name);
             if (!string.IsNullOrEmpty(subtitle)) info.Children.Add(T(subtitle, 12, sub: true));

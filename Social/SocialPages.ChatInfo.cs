@@ -1,4 +1,4 @@
-// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
+﻿// MizuEngine © 2026 rainy (t.me/MrRainthisisme). Все права защищены. Копировать код и выпускать изменённые версии запрещено — см. LICENSE.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -63,7 +63,7 @@ namespace MizuEngine
             var avatar = UI.Avatar(p, 124);
             var face = p.Bot ? avatar : Online.WithDot(avatar, p.Id, 124);
             sp.Children.Add(Centered(face, 0));
-            sp.Children.Add(NameLine(p.Nickname, p.Verified ? p.Badge : null, p.IsPlus));
+            sp.Children.Add(NameLine(p.Nickname, p.Verified ? p.Badge : null, p.IsPlus, p));
             if (!string.IsNullOrEmpty(p.Handle)) sp.Children.Add(SubLine("@" + p.Handle));
 
             var open = RoundPill("", "chats.open_profile", () => { Motion.Capture(avatar, "avatar:" + p.Id); _ = OpenProfile(p); }, 42);
@@ -266,8 +266,8 @@ namespace MizuEngine
         {
             var u = m.User;
             var avatar = UI.Avatar(u, 38);
-            var name = NameWithBadges(UI.T(u.Nickname, 14, true), HorizontalAlignment.Left,
-                u.Verified ? Pad(UI.Badge(14, u.Badge), 5) : null, u.IsPlus ? UI.PlusAfter(14, 5) : null);
+            var name = NameWithBadges(PlusLook.Nick(UI.T(u.Nickname, 14, true), u), HorizontalAlignment.Left,
+                u.Verified ? Pad(UI.Badge(14, u.Badge), 5) : null, UI.PlusAfter(u, 14, 5));
             var col = new StackPanel { Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             col.Children.Add(name);
             if (u.Id == g.Owner) col.Children.Add(UI.L("groups.owner", 12, sub: true));
@@ -317,10 +317,10 @@ namespace MizuEngine
             return e;
         }
 
-        static FrameworkElement NameLine(string name, string badge, bool plus)
+        static FrameworkElement NameLine(string name, string badge, bool plus, Profile who = null)
         {
-            var row = NameWithBadges(UI.T(name, 22, true), HorizontalAlignment.Center,
-                badge != null ? Pad(UI.Badge(20, badge), 7) : null, plus ? UI.PlusAfter(19) : null);
+            var row = NameWithBadges(PlusLook.Nick(UI.T(name, 22, true), who), HorizontalAlignment.Center,
+                badge != null ? Pad(UI.Badge(20, badge), 7) : null, plus ? (who != null ? UI.PlusAfter(who, 19) : UI.PlusAfter(19)) : null);
             return Centered(row, 14);
         }
 
